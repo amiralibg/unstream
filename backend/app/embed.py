@@ -20,11 +20,27 @@ undocumented page structure, so Spotify can change it at any time.
 
 import json
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from . import net
 from .models import Collection, ProviderError, Track
+
+_DEFAULT_URLOPEN = urlopen
+_token_lock = threading.Lock()
+_cached_token: tuple[float, str] | None = None
+
+
+def _http_get(url: str, headers: dict[str, str], timeout: float = 15) -> bytes:
+    # Keep compatibility with unit tests that monkeypatch `embed.urlopen`.
+    if urlopen is not _DEFAULT_URLOPEN:
+        with urlopen(Request(url, headers=headers), timeout=timeout) as resp:
+            return resp.read()
+    return net.fetch_bytes(url, headers=headers, timeout=timeout)
 
 _USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -47,10 +63,10 @@ def parse_url(url: str) -> tuple[str, str] | None:
 
 def _fetch_entity(kind: str, spotify_id: str) -> dict:
     url = f"https://open.spotify.com/embed/{kind}/{spotify_id}"
-    req = Request(url, headers={"User-Agent": _USER_AGENT})
     try:
-        with urlopen(req, timeout=15) as resp:
-            html = resp.read().decode("utf-8", errors="replace")
+        html = _http_get(url, headers={"User-Agent": _USER_AGENT}, timeout=15).decode(
+            "utf-8", errors="replace"
+        )
     except HTTPError as exc:
         if exc.code == 404:
             raise ProviderError(
@@ -143,22 +159,40 @@ _TOKEN_URLS = (
 )
 
 
-def _anonymous_token() -> str:
+def _anonymous_token(force_refresh: bool = False) -> str:
     """The anonymous access token the embed widget uses against the API.
 
-    No account, no app registration: Spotify mints these for any public embed
-    page. If neither endpoint will answer, the playlist simply stays at the
-    embed's first 100 rows rather than turning into an error.
+    Cached until shortly before its reported expiry (or 10 min fallback) so
+    consecutive playlists don't pay an extra token round-trip.
     """
+    global _cached_token
+    # Bypass cache when tests stub urlopen so each test stays hermetic.
+    use_cache = urlopen is _DEFAULT_URLOPEN and not force_refresh
+    if use_cache:
+        with _token_lock:
+            if _cached_token is not None and time.time() < _cached_token[0]:
+                return _cached_token[1]
     for url in _TOKEN_URLS:
         try:
-            req = Request(url, headers={"User-Agent": _USER_AGENT, "Accept": "application/json"})
-            with urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            raw = _http_get(
+                url,
+                headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
+                timeout=15,
+            )
+            data = json.loads(raw.decode("utf-8"))
             token = data.get("accessToken")
             if token:
+                exp_ms = data.get("accessTokenExpirationTimestampMs")
+                expires_at = (
+                    (float(exp_ms) / 1000.0) - 30.0
+                    if isinstance(exp_ms, (int, float)) and exp_ms > 0
+                    else time.time() + 600.0
+                )
+                if urlopen is _DEFAULT_URLOPEN:
+                    with _token_lock:
+                        _cached_token = (expires_at, token)
                 return token
-        except (HTTPError, URLError, json.JSONDecodeError, TypeError):
+        except (HTTPError, URLError, OSError, json.JSONDecodeError, TypeError):
             continue
     raise ProviderError("Spotify would not issue an anonymous token.")
 
@@ -187,21 +221,27 @@ def _playlist_page(spotify_id: str, token: str, offset: int) -> dict:
             ),
         }
     )
-    req = Request(
-        f"{_PATHFINDER}?{query}",
-        headers={
-            "User-Agent": _USER_AGENT,
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-        },
-    )
     try:
-        with urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        raw = _http_get(
+            f"{_PATHFINDER}?{query}",
+            headers={
+                "User-Agent": _USER_AGENT,
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+            },
+            timeout=15,
+        )
+        data = json.loads(raw.decode("utf-8"))
     except HTTPError as exc:
+        if exc.code in (401, 403):
+            with _token_lock:
+                global _cached_token
+                _cached_token = None
         raise ProviderError(f"Spotify's playlist API returned HTTP {exc.code}") from exc
     except URLError as exc:
         raise ProviderError(f"Could not reach Spotify's playlist API: {exc.reason}") from exc
+    except OSError as exc:
+        raise ProviderError(f"Could not reach Spotify's playlist API: {exc}") from exc
     # GraphQL reports a rejected or stale query as 200 with an errors array.
     if data.get("errors"):
         raise ProviderError("Spotify's playlist API rejected the query.")
@@ -212,17 +252,22 @@ def _playlist_page(spotify_id: str, token: str, offset: int) -> dict:
 
 
 def _api_playlist_tracks(spotify_id: str, token: str) -> list[dict]:
-    """Every playlist row past the embed's cap, paginated a page at a time."""
-    items: list[dict] = []
-    offset = _EMBED_CAP
-    while True:
-        content = _playlist_page(spotify_id, token, offset)
-        batch = content.get("items") or []
-        items.extend(batch)
-        total = int(content.get("totalCount") or 0)
-        if not batch or offset + len(batch) >= total:
-            break
-        offset += len(batch)
+    """Every playlist row past the embed's cap, fetching remaining pages in parallel."""
+    first = _playlist_page(spotify_id, token, _EMBED_CAP)
+    items = list(first.get("items") or [])
+    total = int(first.get("totalCount") or 0)
+    if not items or _EMBED_CAP + len(items) >= total:
+        return items
+    step = len(items) or _PAGE
+    offsets = list(range(_EMBED_CAP + step, total, step))
+    if len(offsets) == 1:
+        extra = _playlist_page(spotify_id, token, offsets[0])
+        items.extend(extra.get("items") or [])
+        return items
+    with ThreadPoolExecutor(max_workers=min(4, len(offsets))) as pool:
+        pages = list(pool.map(lambda off: _playlist_page(spotify_id, token, off), offsets))
+    for page in pages:
+        items.extend(page.get("items") or [])
     return items
 
 

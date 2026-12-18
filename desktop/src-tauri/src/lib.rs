@@ -1,8 +1,8 @@
 use std::fs;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Child;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, Url};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_window_state::StateFlags;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 #[derive(Default)]
 pub struct AppState {
@@ -21,6 +23,8 @@ pub struct AppState {
     /// Links arriving before that are queued in `pending_link` instead.
     pub backend_ready: Arc<Mutex<bool>>,
     pub pending_link: Arc<Mutex<Option<String>>>,
+    /// Guard so the main window is revealed & splash closed exactly once.
+    pub revealed: Arc<AtomicBool>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -140,8 +144,24 @@ fn handle_incoming_url(app: &AppHandle, raw: &str) -> bool {
     true
 }
 
-/// The sidecar answers /health: point the main window at it, swap the splash
-/// for the app, and flush any link that arrived during boot.
+fn reveal_main_window(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.revealed.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    if let Some(splash) = app.get_webview_window("splash") {
+        let _ = splash.close();
+    }
+}
+
+/// The sidecar answers /health: point the main window at it, flush any link
+/// that arrived during boot, and wait for the frontend's first paint
+/// (`app_ready`) before swapping out the splash — with a short safety timeout
+/// so the window always reveals even if the frontend signal never arrives.
 fn boot_ready(app: &AppHandle) {
     let state = app.state::<AppState>();
     *state.backend_ready.lock().unwrap() = true;
@@ -149,27 +169,27 @@ fn boot_ready(app: &AppHandle) {
     let pending = state.pending_link.lock().unwrap().take();
 
     if let Some(window) = app.get_webview_window("main") {
-        if !cfg!(debug_assertions) {
-            let mut target = format!("http://127.0.0.1:{}/", port);
-            if let Some(link) = pending {
-                if let Ok(mut u) = Url::parse(&target) {
-                    u.query_pairs_mut().append_pair("url", &link);
-                    target = u.to_string();
-                }
+        let mut target = if cfg!(debug_assertions) {
+            "http://localhost:5173/".to_string()
+        } else {
+            format!("http://127.0.0.1:{}/", port)
+        };
+        if let Some(link) = pending {
+            if let Ok(mut u) = Url::parse(&target) {
+                u.query_pairs_mut().append_pair("url", &link);
+                target = u.to_string();
             }
-            if let Ok(url) = Url::parse(&target) {
-                let _ = window.navigate(url);
-            }
-        } else if let Some(link) = pending {
-            // Dev loads Vite directly, so there is no boot navigation to
-            // carry the link — the frontend is already mounted, emit it.
-            let _ = window.emit("deep-link", link);
         }
-        let _ = window.show();
+        if let Ok(url) = Url::parse(&target) {
+            let _ = window.navigate(url);
+        }
     }
-    if let Some(splash) = app.get_webview_window("splash") {
-        let _ = splash.close();
-    }
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        reveal_main_window(&handle);
+    });
 }
 
 fn find_backend_binary(app_handle: &AppHandle) -> PathBuf {
@@ -269,6 +289,7 @@ fn spawn_backend(
     app_handle: &AppHandle,
     state: &AppState,
     port: u16,
+    saved_settings: Option<&SavedSettings>,
 ) -> Result<Child, String> {
     let backend_bin = find_backend_binary(app_handle);
     let bin_dir = find_bin_dir(app_handle);
@@ -324,7 +345,14 @@ fn spawn_backend(
     println!("[Unstream Desktop] Downloads dir: {}", downloads_dir.display());
     println!("[Unstream Desktop] Bin PATH: {}", new_path);
 
-    let saved_settings = load_saved_settings(&app_data_dir);
+    let loaded_settings;
+    let saved_settings = match saved_settings {
+        Some(s) => s,
+        None => {
+            loaded_settings = load_saved_settings(&app_data_dir);
+            &loaded_settings
+        }
+    };
 
     let mut cmd = std::process::Command::new(&backend_bin);
     cmd.arg("--host")
@@ -378,6 +406,13 @@ fn spawn_backend(
                 .unwrap_or_default(),
         )
         .env(
+            "LIBRARY_DB_PATH",
+            app_data_dir
+                .join("library.db")
+                .to_str()
+                .unwrap_or_default(),
+        )
+        .env(
             "ANALYTICS_DB_PATH",
             app_data_dir
                 .join("analytics.db")
@@ -413,26 +448,51 @@ fn spawn_backend(
     })
 }
 
-async fn wait_for_health(port: u16, max_retries: u32) -> bool {
+async fn wait_for_health(
+    port: u16,
+    child_ref: Arc<Mutex<Option<Child>>>,
+    max_retries: u32,
+) -> bool {
+    let req = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
     for i in 0..max_retries {
-        if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) {
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
-            let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
-            if stream
-                .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-                .is_ok()
-            {
-                let mut buf = [0u8; 512];
-                if let Ok(n) = stream.read(&mut buf) {
-                    let resp = std::str::from_utf8(&buf[..n]).unwrap_or("");
-                    if resp.contains("200") {
-                        println!("[Unstream Desktop] Backend healthcheck passed on attempt {}", i + 1);
-                        return true;
+        // Fail fast if the sidecar already crashed instead of waiting 15s.
+        {
+            if let Ok(mut guard) = child_ref.lock() {
+                if let Some(child) = guard.as_mut() {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        eprintln!(
+                            "[Unstream Desktop] Backend exited early with status {}",
+                            status
+                        );
+                        return false;
                     }
                 }
             }
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        if let Ok(Ok(mut stream)) = tokio::time::timeout(
+            Duration::from_millis(250),
+            TcpStream::connect(("127.0.0.1", port)),
+        )
+        .await
+        {
+            let probe = async {
+                stream.write_all(req).await?;
+                let mut buf = [0u8; 256];
+                let n = stream.read(&mut buf).await?;
+                Ok::<bool, std::io::Error>(
+                    std::str::from_utf8(&buf[..n]).unwrap_or("").contains("200"),
+                )
+            };
+            if let Ok(Ok(true)) = tokio::time::timeout(Duration::from_millis(400), probe).await {
+                println!(
+                    "[Unstream Desktop] Backend healthcheck passed on attempt {}",
+                    i + 1
+                );
+                return true;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
     false
 }
@@ -656,18 +716,24 @@ fn retry_backend(app: AppHandle, state: State<AppState>) -> Result<(), String> {
         let _ = child.wait();
     }
     let port = *state.port.lock().unwrap();
-    let child = spawn_backend(&app, &state, port)?;
+    let child = spawn_backend(&app, &state, port, None)?;
     *state.backend_child.lock().unwrap() = Some(child);
 
     let handle = app.clone();
+    let child_ref = state.backend_child.clone();
     tauri::async_runtime::spawn(async move {
-        if wait_for_health(port, 80).await {
+        if wait_for_health(port, child_ref, 600).await {
             boot_ready(&handle);
         } else if let Some(splash) = handle.get_webview_window("splash") {
             let _ = splash.emit("backend-error", "Backend failed to start");
         }
     });
     Ok(())
+}
+
+#[tauri::command]
+fn app_ready(app: AppHandle) {
+    reveal_main_window(&app);
 }
 
 #[tauri::command]
@@ -704,6 +770,7 @@ pub fn run() {
     *app_state.port.lock().unwrap() = port;
 
     let app_child_cleanup = app_state.backend_child.clone();
+    let initial_settings = saved_settings;
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -738,17 +805,36 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_state)
-        .setup(|app| {
+        .setup(move |app| {
             let app_handle = app.handle().clone();
+
+            let state = app.state::<AppState>();
+            let port = *state.port.lock().unwrap();
+
+            // Start the sidecar first so Python cold-start overlaps with
+            // window setup and deep-link registration.
+            let child = spawn_backend(&app_handle, &state, port, Some(&initial_settings))
+                .expect("Failed to spawn backend process");
+            *state.backend_child.lock().unwrap() = Some(child);
+
+            let handle_clone = app_handle.clone();
+            let child_ref = state.backend_child.clone();
+            tauri::async_runtime::spawn(async move {
+                if wait_for_health(port, child_ref, 600).await {
+                    boot_ready(&handle_clone);
+                } else {
+                    eprintln!("[Unstream Desktop] Backend failed to become healthy on port {}", port);
+                    if let Some(splash) = handle_clone.get_webview_window("splash") {
+                        let _ = splash.emit("backend-error", "Backend failed to start");
+                    }
+                }
+            });
 
             #[cfg(not(target_os = "macos"))]
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_decorations(false);
                 let _ = window.set_shadow(true);
             }
-
-            let state = app.state::<AppState>();
-            let port = *state.port.lock().unwrap();
 
             // Runtime deep-link events (macOS open-url, and forwarded
             // single-instance links with the plugin's deep-link feature).
@@ -775,22 +861,6 @@ pub fn run() {
                 }
             }
 
-            let child = spawn_backend(&app_handle, &state, port)
-                .expect("Failed to spawn backend process");
-            *state.backend_child.lock().unwrap() = Some(child);
-
-            let handle_clone = app_handle.clone();
-            tauri::async_runtime::spawn(async move {
-                if wait_for_health(port, 80).await {
-                    boot_ready(&handle_clone);
-                } else {
-                    eprintln!("[Unstream Desktop] Backend failed to become healthy on port {}", port);
-                    if let Some(splash) = handle_clone.get_webview_window("splash") {
-                        let _ = splash.emit("backend-error", "Backend failed to start");
-                    }
-                }
-            });
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -808,6 +878,7 @@ pub fn run() {
             focus_window,
             retry_backend,
             quit_app,
+            app_ready,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

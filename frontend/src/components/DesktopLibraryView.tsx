@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowDownUp,
@@ -21,7 +21,7 @@ import {
   libraryInput,
   type LibraryTrack,
 } from '../lib/api'
-import { faNumerals, useMessages } from '../lib/i18n'
+import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
 import type { Messages } from '../lib/locales/en'
 import { usePlayer, type QueueItem } from '../lib/player'
 import { useVirtualRows } from '../lib/virtual'
@@ -39,6 +39,7 @@ export function toQueueItem(track: LibraryTrack): QueueItem {
     coverUrl: track.has_cover ? libraryCoverUrl(track.id) : undefined,
     hasCover: track.has_cover,
     song: libraryInput(track),
+    hasLyrics: track.has_lyrics,
   }
 }
 
@@ -52,11 +53,13 @@ export function fmtDuration(durationMs: number, m: Messages): string {
 
 type SortKey = 'recent' | 'title' | 'artist'
 
-// Rows are a fixed 68px + 6px gap. The virtualizer needs the number.
-const ROW_HEIGHT = 74
+// Rows are a fixed 68px + 8px space-y-2 gap = 76px stride.
+const ROW_HEIGHT = 76
+const libraryCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 export function DesktopLibraryView() {
   const m = useMessages()
+  const startAlign = useStartAlign()
   const { current, playing, playQueue, toggle, shuffle, toggleShuffle } = usePlayer()
   const [filter, setFilter] = useState('')
   const [sort, setSort] = useState<SortKey>('recent')
@@ -89,10 +92,20 @@ export function DesktopLibraryView() {
       : tracks
     if (sort === 'recent') return rows
     const by = sort === 'title' ? (t: LibraryTrack) => t.title : (t: LibraryTrack) => t.artist
-    return [...rows].sort((a, b) => by(a).localeCompare(by(b), undefined, { numeric: true }))
+    return [...rows].sort((a, b) => libraryCollator.compare(by(a), by(b)))
   }, [tracks, query, sort])
 
   const rows = useVirtualRows({ count: visible.length, rowHeight: ROW_HEIGHT })
+  const { scrollRef, onScroll } = rows
+
+  // Reset scroll offset when filter or sort changes so the user doesn't land
+  // stranded below a shorter filtered list.
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0
+      onScroll()
+    }
+  }, [query, sort, scrollRef, onScroll])
 
   const playAt = (at: number) => {
     if (visible.length === 0) return
@@ -276,7 +289,7 @@ export function DesktopLibraryView() {
                   return (
                     <li
                       key={track.id}
-                      style={{ height: ROW_HEIGHT - 6 }}
+                      style={{ height: ROW_HEIGHT - 8 }}
                       className={clsx(
                         'group flex items-center gap-2 rounded-panel border pe-3 transition',
                         active
@@ -304,7 +317,7 @@ export function DesktopLibraryView() {
                         />
 
                         {/* Title & Artist */}
-                        <span className="min-w-0 flex-1">
+                        <span className={clsx('min-w-0 flex-1', startAlign)}>
                           <span
                             className={clsx(
                               'block truncate text-mini font-bold',

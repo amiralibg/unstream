@@ -1,6 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-from PyInstaller.utils.hooks import collect_all
+import sys
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
+
+_STRIP = sys.platform != "win32"
 
 datas = []
 binaries = []
@@ -10,18 +13,26 @@ hiddenimports = [
     "uvicorn.protocols.http.auto",
     "uvicorn.protocols.http.h11_impl",
     "uvicorn.protocols.http.httptools_impl",
-    "uvicorn.protocols.websockets.auto",
     "uvicorn.lifespan.on",
     "uvicorn.lifespan.off",
     "uvicorn.logging",
     "sqlite3",
 ]
 
-for pkg in ("yt_dlp", "yt_dlp_plugins", "uvicorn", "fastapi", "starlette", "mutagen", "certifi"):
-    pkg_datas, pkg_binaries, pkg_hidden = collect_all(pkg)
-    datas += pkg_datas
-    binaries += pkg_binaries
-    hiddenimports += pkg_hidden
+# Only bundle non-Python data assets (CA bundle + yt-dlp JS challenge solvers)
+# instead of `collect_all` on every package, which previously copied 1,300+
+# loose `.py` files into `_internal/` duplicating `PYZ-00.pyz` and slowing
+# cold startup / AV scans.
+datas += collect_data_files("certifi")
+datas += collect_data_files("yt_dlp", includes=["**/*.js"])
+hiddenimports += collect_submodules("yt_dlp")
+hiddenimports += collect_submodules("mutagen")
+
+# yt-dlp discovers plugins by scanning the `yt_dlp_plugins` namespace package.
+pkg_datas, pkg_binaries, pkg_hidden = collect_all("yt_dlp_plugins")
+datas += pkg_datas
+binaries += pkg_binaries
+hiddenimports += pkg_hidden
 
 a = Analysis(
     ['launcher.py'],
@@ -33,10 +44,9 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     # CI installs the dev group so PyInstaller itself is available, and
-    # Analysis then collects whatever it finds importable. Pillow alone is
-    # 11 MB of a bundle nothing imports — grep app/ for PIL and there is
-    # nothing. The rest are test and build tooling with no place in a
-    # shipped app.
+    # Analysis then collects whatever it finds importable. Exclude unused
+    # dev tools and uvicorn[standard] extras (launcher.py pins loop="asyncio"
+    # and ws="none").
     excludes=[
         'tkinter',
         'PIL',
@@ -46,9 +56,13 @@ a = Analysis(
         'httpx2',
         'setuptools',
         'pip',
+        'uvloop',
+        'watchfiles',
+        'yaml',
+        'websockets',
     ],
     noarchive=False,
-    optimize=0,
+    optimize=1,
 )
 pyz = PYZ(a.pure)
 
@@ -60,7 +74,7 @@ exe = EXE(
     name='unstream-api',
     debug=False,
     bootloader_ignore_signals=False,
-    strip=False,
+    strip=_STRIP,
     upx=False,
     console=True,
     disable_windowed_traceback=False,
@@ -74,7 +88,7 @@ coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
-    strip=False,
+    strip=_STRIP,
     upx=False,
     upx_exclude=[],
     name='unstream-api',

@@ -132,7 +132,7 @@ export function DesktopSettingsView({ focusConnection = false }: { focusConnecti
     <div className="flex h-full min-w-0 flex-col overflow-hidden bg-ink-950">
       {/* Settings Header */}
       <header className="shrink-0 border-b border-fg/[0.06] bg-ink-950/90 px-6 sm:px-8 py-5 backdrop-blur-xl">
-        <div className="mx-auto max-w-4xl">
+        <div className="mx-auto max-w-5xl">
           <h1 className="font-display text-2xl font-bold tracking-tight text-ink-100">
             {m.desktopNav.settings}
           </h1>
@@ -142,7 +142,7 @@ export function DesktopSettingsView({ focusConnection = false }: { focusConnecti
 
       {/* Settings Cards Grid */}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 sm:px-8 py-6">
-        <div className="mx-auto grid max-w-4xl grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="mx-auto grid max-w-5xl grid-cols-1 gap-4 lg:grid-cols-2">
           {/* Audio Defaults Card */}
           <section className={card}>
             <h2 className={cardHeading}>

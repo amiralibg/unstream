@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { getRecommendations, type PlaylistTrackInput } from './api'
 import { recommendationQueueItem } from './playlists'
+import { onPreviewStart, stopPreview } from './preview'
 
 /** One playable row: a library file or a streamed song, with everything the
  *  bar and the karaoke view need without asking the backend again. */
@@ -22,6 +23,7 @@ export interface QueueItem {
   url: string
   coverUrl?: string
   hasCover?: boolean
+  hasLyrics?: boolean
   /** Played through `/api/stream` rather than from a file on disk. It fails
    *  differently — nothing moved, the song just couldn't be found — and the
    *  player warms the next one up while this one plays. */
@@ -300,7 +302,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setTime(0)
     setFailed(false)
     setDuration(item.duration_ms > 0 ? item.duration_ms / 1000 : 0)
-    if (autoplay) setLoading(true)
+    if (autoplay) {
+      stopPreview()
+      setLoading(true)
+    }
     el.src = item.url
     if (autoplay) void el.play().catch(() => setLoading(false))
   }, [])
@@ -584,17 +589,28 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [dropUpcoming])
 
+  // Pause full-track playback if the user starts a 30s catalog preview.
+  useEffect(() => {
+    return onPreviewStart(() => {
+      const el = audioRef.current
+      if (el && !el.paused) el.pause()
+    })
+  }, [])
+
   const toggle = useCallback(() => {
     if (queueRef.current.length === 0) return
     const el = audioRef.current
     // A restored session has a queue but nothing loaded yet: the first press
     // loads the song and picks up where it was left.
     if (!el || !el.getAttribute('src')) {
+      stopPreview()
       load(indexRef.current, true)
       return
     }
-    if (el.paused) void el.play().catch(() => {})
-    else el.pause()
+    if (el.paused) {
+      stopPreview()
+      void el.play().catch(() => {})
+    } else el.pause()
   }, [load])
 
   const next = useCallback(() => {
@@ -929,26 +945,86 @@ export function usePlayerTime(): PlayerTimeValue {
  *  Falls back to the context value when there is no element yet, so the
  *  first frame after mount is the real position rather than zero.
  */
+/** The playhead, read per animation frame only while audio is actively playing.
+ *  When paused, zero rAF callbacks run and seeks sync cleanly from `usePlayerTime`. */
 export function useAudioClock(): number {
   const ref = useContext(PlayerAudioContext)
+  const player = useContext(PlayerContext)
+  const playing = player?.playing ?? false
   const { time: coarse } = usePlayerTime()
   const [time, setTime] = useState(coarse)
 
   useEffect(() => {
-    if (!ref) return
+    if (!playing || !ref) {
+      setTime(ref?.current ? ref.current.currentTime : coarse)
+      return
+    }
     let frame = 0
     const tick = () => {
       const el = ref.current
-      // Same value while paused, and React bails out of an identical state
-      // write — so a paused song costs the loop and nothing else.
       if (el) setTime(el.currentTime)
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [ref])
+  }, [ref, playing, coarse])
 
-  return ref?.current ? time : coarse
+  return playing && ref?.current ? time : coarse
+}
+
+/** Binary-search the active lyric index directly in an rAF loop while playing,
+ *  triggering a React state update ONLY when the active line actually changes
+ *  (~0.3 renders/s instead of 60–120fps). Stops the rAF loop completely while paused. */
+export function useActiveLyricIndex(lineTimes: readonly number[]): number {
+  const ref = useContext(PlayerAudioContext)
+  const player = useContext(PlayerContext)
+  const playing = player?.playing ?? false
+  const { time: coarse } = usePlayerTime()
+
+  const compute = useCallback(
+    (t: number): number => {
+      const n = lineTimes.length
+      if (n === 0) return -1
+      // Binary search for the last line with lineTimes[i] <= t + 0.08
+      const target = t + 0.08
+      let lo = 0
+      let hi = n - 1
+      let ans = -1
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1
+        if (lineTimes[mid] <= target) {
+          ans = mid
+          lo = mid + 1
+        } else {
+          hi = mid - 1
+        }
+      }
+      return ans
+    },
+    [lineTimes],
+  )
+
+  const [active, setActive] = useState(() => compute(ref?.current?.currentTime ?? coarse))
+
+  useEffect(() => {
+    if (!playing || !ref) {
+      setActive(compute(ref?.current?.currentTime ?? coarse))
+      return
+    }
+    let frame = 0
+    const tick = () => {
+      const el = ref.current
+      if (el) {
+        const next = compute(el.currentTime)
+        setActive((prev) => (prev === next ? prev : next))
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [ref, playing, coarse, compute])
+
+  return active
 }
 
 /** Subscribe to volume alone, so the slider is the only thing a drag

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AudioLines, Link2 as LinkIcon, Search, X } from 'lucide-react'
 import clsx from 'clsx'
 import {
@@ -193,17 +193,21 @@ function DesktopIntegrations({ onUrl }: { onUrl: (url: string) => void }) {
   useEffect(() => {
     if (!isDesktop() || didCheckForUpdates.current) return
     didCheckForUpdates.current = true
-    void checkForAppUpdates().then((result) => {
-      if (!result?.available || !result.version) return
-      pushRef.current(mRef.current.settings.updateAvailable(result.version), 'info', {
-        label: mRef.current.settings.installUpdate,
-        onClick: () => {
-          void installUpdateAndRelaunch().catch(() => {
-            pushRef.current(mRef.current.settings.updateFailed, 'error')
-          })
-        },
+    // Defer the update check so it never competes with cold launch or first search.
+    const timer = setTimeout(() => {
+      void checkForAppUpdates().then((result) => {
+        if (!result?.available || !result.version) return
+        pushRef.current(mRef.current.settings.updateAvailable(result.version), 'info', {
+          label: mRef.current.settings.installUpdate,
+          onClick: () => {
+            void installUpdateAndRelaunch().catch(() => {
+              pushRef.current(mRef.current.settings.updateFailed, 'error')
+            })
+          },
+        })
       })
-    })
+    }, 4000)
+    return () => clearTimeout(timer)
   }, [])
 
   useEffect(() => {
@@ -260,6 +264,7 @@ function DesktopIntegrations({ onUrl }: { onUrl: (url: string) => void }) {
 }
 
 function OfflineBanner() {
+  const m = useMessages()
   const [online, setOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   )
@@ -277,7 +282,7 @@ function OfflineBanner() {
   return (
     <div className="sticky top-0 z-30 flex items-center justify-center gap-2 bg-danger px-4 py-2 text-xs font-medium text-white">
       <span className="size-2 animate-pulse rounded-full bg-white" />
-      Offline — downloads will resume when back online
+      {m.banner.offline}
     </div>
   )
 }
@@ -336,10 +341,13 @@ function Shell() {
   }
 
   const { push } = useToast()
+  const queryClient = useQueryClient()
 
   const pendingRef = useRef<AbortController | null>(null)
+  const loadMoreAbortRef = useRef<AbortController | null>(null)
   const nextSignal = () => {
     pendingRef.current?.abort()
+    loadMoreAbortRef.current?.abort()
     const controller = new AbortController()
     pendingRef.current = controller
     return controller.signal
@@ -347,14 +355,40 @@ function Shell() {
   const cancelPending = useCallback(() => {
     pendingRef.current?.abort()
     pendingRef.current = null
+    loadMoreAbortRef.current?.abort()
+    loadMoreAbortRef.current = null
   }, [])
 
-  const resolve = useMutation({ mutationFn: (url: string) => resolveUrl(url, nextSignal()) })
-  const search = useMutation({
-    mutationFn: ({ query, page }: { query: string; page?: number }) =>
-      searchCatalog(query, page, nextSignal()),
+  const resolve = useMutation({
+    mutationFn: (url: string) => {
+      const signal = nextSignal()
+      return queryClient.fetchQuery({
+        queryKey: ['resolve', url.trim()],
+        queryFn: () => resolveUrl(url, signal),
+        staleTime: 3 * 60_000,
+      })
+    },
   })
-  const artist = useMutation({ mutationFn: (id: string) => getArtist(id, nextSignal()) })
+  const search = useMutation({
+    mutationFn: ({ query, page = 0 }: { query: string; page?: number }) => {
+      const signal = nextSignal()
+      return queryClient.fetchQuery({
+        queryKey: ['search', query.trim().toLowerCase(), page],
+        queryFn: () => searchCatalog(query, page, signal),
+        staleTime: 2 * 60_000,
+      })
+    },
+  })
+  const artist = useMutation({
+    mutationFn: (id: string) => {
+      const signal = nextSignal()
+      return queryClient.fetchQuery({
+        queryKey: ['artist', id],
+        queryFn: () => getArtist(id, signal),
+        staleTime: 5 * 60_000,
+      })
+    },
+  })
 
   const [loadingMore, setLoadingMore] = useState(false)
   const loadingMoreRef = useRef(false)
@@ -459,8 +493,11 @@ function Shell() {
 
     loadingMoreRef.current = true
     setLoadingMore(true)
+    loadMoreAbortRef.current?.abort()
+    const controller = new AbortController()
+    loadMoreAbortRef.current = controller
     try {
-      const next = await searchCatalog(top.query, top.page + 1)
+      const next = await searchCatalog(top.query, top.page + 1, controller.signal)
       setStack((s) => {
         const current = s.at(-1)
         if (current?.type !== 'search' || current.query !== top.query) return s
@@ -475,7 +512,7 @@ function Shell() {
         ]
       })
     } catch (err) {
-      pushRef.current(apiError(err, mRef.current), 'error')
+      if (!isCanceled(err)) pushRef.current(apiError(err, mRef.current), 'error')
     } finally {
       loadingMoreRef.current = false
       setLoadingMore(false)
@@ -657,12 +694,13 @@ function Shell() {
                 setConnectionFocus(false)
                 setDesktopTab(tab)
               }}
-              onOpenKaraoke={() => setKaraokeOpen(true)}
               activePlaylist={openPlaylist}
               onOpenPlaylist={(id) => {
                 setOpenPlaylist(id)
                 setDesktopTab('playlists')
               }}
+              recent={recent}
+              onPickRecent={handleSubmit}
             />
 
             <div className="flex-1 min-h-0 overflow-hidden">
@@ -679,8 +717,8 @@ function Shell() {
                 ) : desktopTab === 'settings' ? (
                   <DesktopSettingsView focusConnection={connectionFocus} />
                 ) : (
-                  <div className="flex h-full flex-col overflow-y-auto bg-[radial-gradient(circle_at_50%_-20%,color-mix(in_oklab,var(--color-lime-flash)_4.5%,transparent),transparent_34%)] px-7 pb-8 pt-5">
-                    <main className="mx-auto w-full max-w-[62rem] flex-1">
+                  <div className="flex h-full flex-col overflow-y-auto bg-[radial-gradient(ellipse_at_50%_-15%,color-mix(in_oklab,var(--color-lime-flash)_6.5%,transparent),transparent_48%)] px-6 sm:px-8 pb-8 pt-6">
+                    <main className="mx-auto w-full max-w-5xl flex-1">
                       {sharedArrival ? (
                         <section className="pt-6 pb-8">
                           <div className="animate-fade-up rounded-panel border border-lime-flash/25 bg-lime-flash/[0.06] p-4 sm:p-5">
@@ -745,9 +783,26 @@ function Shell() {
                           )}
                         </section>
                       ) : (
-                        <section className="pt-2 sm:pt-4 pb-6">
+                        <section
+                          className={clsx(
+                            'mx-auto w-full transition-[padding] duration-300 ease-out-expo',
+                            landing ? 'max-w-3xl pt-10 pb-8' : 'pt-1 pb-6',
+                          )}
+                        >
+                          <Collapsible open={landing}>
+                            <div className="mb-6 text-center">
+                              <h1 className="font-display text-3xl font-bold tracking-tight text-balance text-ink-100 sm:text-4xl">
+                                {m.hero.titleLine1}{' '}
+                                <span className="text-lime-flash">{m.hero.titleLine2}</span>
+                              </h1>
+                              <p className="mx-auto mt-2.5 max-w-xl text-mini leading-relaxed text-ink-400">
+                                {m.hero.appEmpty}
+                              </p>
+                            </div>
+                          </Collapsible>
+
                           <UrlForm
-                            className="animate-fade-up shadow-[0_14px_45px_rgba(0,0,0,0.2)]"
+                            className="animate-fade-up shadow-[0_14px_45px_rgba(0,0,0,0.28)]"
                             loading={busy}
                             onSubmit={handleSubmit}
                             onCancel={cancelPending}
@@ -756,24 +811,24 @@ function Shell() {
                           />
 
                           <Collapsible open={landing}>
-                            <div className="mt-5 space-y-4">
-                              <div className="flex flex-wrap items-center justify-center gap-2">
+                            <div className="mt-5 space-y-5">
+                              <p className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-micro text-ink-500">
+                                <span className="text-ink-400 font-medium">
+                                  {m.desktopNav.supportedSources}:
+                                </span>
                                 {[
                                   'Spotify',
                                   'YouTube Music',
                                   'SoundCloud',
                                   'Deezer',
                                   'Apple Music',
-                                ].map((service) => (
-                                  <span
-                                    key={service}
-                                    className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.07] bg-fg/[0.025] px-2.5 py-1 text-micro font-medium text-ink-400"
-                                  >
-                                    <span className="size-1.5 rounded-full bg-lime-flash/70" />
-                                    {service}
+                                ].map((service, i) => (
+                                  <span key={service} className="inline-flex items-center gap-2.5">
+                                    {i > 0 && <span className="text-ink-700">·</span>}
+                                    <span>{service}</span>
                                   </span>
                                 ))}
-                              </div>
+                              </p>
 
                               <div className="flex justify-center">
                                 <RecentSearches

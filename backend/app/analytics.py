@@ -84,19 +84,10 @@ def _connect() -> sqlite3.Connection:
 
 
 def start() -> None:
-    """Open the database and start the writer. Safe to call twice."""
-    global _queue, _salt
+    """Start the background analytics writer without blocking server boot."""
+    global _queue
     with _lock:
         if _queue is not None:
-            return
-        try:
-            DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-            conn = _connect()
-            conn.executescript(_SCHEMA)
-            _salt = _load_salt(conn)
-            conn.close()
-        except Exception:
-            # An unwritable volume must not stop the app from serving music.
             return
         _queue = queue.Queue(maxsize=_QUEUE_MAX)
         threading.Thread(target=_writer_loop, name="analytics-writer", daemon=True).start()
@@ -117,7 +108,16 @@ def _load_salt(conn: sqlite3.Connection) -> str:
 
 
 def _writer_loop() -> None:
-    conn = _connect()
+    global _salt, _queue
+    try:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        conn = _connect()
+        conn.executescript(_SCHEMA)
+        _salt = _load_salt(conn)
+    except Exception:
+        # An unwritable volume must not stop the app from serving music.
+        _queue = None
+        return
     next_sweep = time.monotonic() + _SWEEP_INTERVAL_SECONDS
     while True:
         try:

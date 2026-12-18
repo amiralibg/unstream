@@ -28,4 +28,5 @@ commands.allow = [
   "focus_window",
   "retry_backend",
   "quit_app",
+  "app_ready",
 ]

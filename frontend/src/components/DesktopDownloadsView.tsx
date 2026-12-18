@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   ArrowDownToLine,
   Check,
@@ -24,7 +24,7 @@ import {
 } from '../lib/api'
 import { isDesktop, revealFile } from '../lib/desktop'
 import { type DownloadEntry, useDownloads } from '../lib/downloads'
-import { faNumerals, useMessages } from '../lib/i18n'
+import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
 import { useToast } from '../lib/toast'
 
 function inFlightFraction(job: Job): number {
@@ -35,7 +35,7 @@ function inFlightFraction(job: Job): number {
   )
 }
 
-type Filter = 'all' | 'active' | 'completed'
+type Filter = 'all' | 'active' | 'completed' | 'failed'
 
 export function DesktopDownloadsView({
   onGoToSearch,
@@ -45,68 +45,96 @@ export function DesktopDownloadsView({
   onOpenSettings: () => void
 }) {
   const m = useMessages()
-  const { entries, activeCount, cancel, retry, retryOne, dismiss } = useDownloads()
+  const { entries, activeCount, cancel, retry, retryOne, dismiss, clearFinished } = useDownloads()
   const [filter, setFilter] = useState<Filter>('all')
   const completedCount = Math.max(0, entries.length - activeCount)
+  const failedCount = useMemo(
+    () => entries.filter((e) => (e.job?.failed ?? 0) > 0).length,
+    [entries],
+  )
 
-  const filtered = entries.filter((entry) => {
-    const finished = entry.expired || (entry.job?.finished ?? false)
-    if (filter === 'active') return !finished
-    if (filter === 'completed') return finished
-    return true
-  })
+  const filtered = useMemo(
+    () =>
+      entries.filter((entry) => {
+        const finished = entry.expired || (entry.job?.finished ?? false)
+        if (filter === 'active') return !finished
+        if (filter === 'completed') return finished
+        if (filter === 'failed') return (entry.job?.failed ?? 0) > 0
+        return true
+      }),
+    [entries, filter],
+  )
 
   const filters: { id: Filter; label: string; count: number }[] = [
     { id: 'all', label: m.results.all, count: entries.length },
     { id: 'active', label: m.stages.downloading, count: activeCount },
     { id: 'completed', label: m.desktopNav.completed, count: completedCount },
+    ...(failedCount > 0
+      ? [{ id: 'failed' as const, label: m.desktopNav.failed, count: failedCount }]
+      : []),
   ]
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden bg-panel">
-      <header className="shrink-0 border-b border-fg/[0.055] bg-panel/95 px-7 pb-4 pt-5 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-[68rem] items-end justify-between gap-6">
+      <header className="shrink-0 border-b border-fg/[0.055] bg-panel/95 px-6 sm:px-8 pb-4 pt-5 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="font-display text-[22px] font-bold tracking-[-0.025em] text-ink-100">
+            <h1 className="font-display text-2xl font-bold tracking-tight text-ink-100">
               {m.desktopNav.downloads}
             </h1>
-            <p className="mt-1 text-xs text-ink-500">
+            <p className="mt-1 text-mini text-ink-400">
               {activeCount > 0
                 ? m.dock.activeSummary(activeCount)
                 : m.dock.doneSummary(entries.length)}
             </p>
           </div>
 
-          <div className="flex h-9 shrink-0 items-center rounded-[10px] border border-fg/[0.065] bg-well/20 p-1">
-            {filters.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setFilter(item.id)}
-                className={clsx(
-                  'flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[11px] font-semibold transition duration-150',
-                  filter === item.id
-                    ? 'bg-fg/[0.09] text-ink-100 shadow-sm'
-                    : 'text-ink-500 hover:text-ink-200',
-                )}
-              >
-                <span className="max-w-28 truncate">{item.label}</span>
-                <span
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex h-9 shrink-0 items-center rounded-[10px] border border-fg/[0.065] bg-well/20 p-1">
+              {filters.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setFilter(item.id)}
                   className={clsx(
-                    'min-w-4 rounded-full px-1 text-center text-[9px] tabular-nums',
-                    filter === item.id ? 'bg-lime-flash/15 text-lime-flash' : 'text-ink-600',
+                    'flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[11px] font-semibold transition duration-150',
+                    filter === item.id
+                      ? 'bg-fg/[0.09] text-ink-100 shadow-sm'
+                      : 'text-ink-500 hover:text-ink-200',
                   )}
                 >
-                  {m.app.num(item.count)}
-                </span>
+                  <span className="max-w-28 truncate">{item.label}</span>
+                  <span
+                    className={clsx(
+                      'min-w-4 rounded-full px-1 text-center text-[9px] tabular-nums',
+                      filter === item.id
+                        ? item.id === 'failed'
+                          ? 'bg-danger/20 text-danger'
+                          : 'bg-lime-flash/15 text-lime-flash'
+                        : 'text-ink-500',
+                    )}
+                  >
+                    {m.app.num(item.count)}
+                  </span>
+                </button>
+              ))}
+            </div>
+            {completedCount > 0 && (
+              <button
+                type="button"
+                onClick={clearFinished}
+                className="flex h-9 items-center gap-1.5 rounded-[10px] border border-ink-800 bg-ink-900 px-3 text-[11px] font-semibold text-ink-400 transition hover:border-ink-700 hover:text-ink-100 active:scale-95"
+              >
+                <Trash2 className="size-3.5" />
+                <span>{m.desktopNav.clearCompleted}</span>
               </button>
-            ))}
+            )}
           </div>
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-7 py-5">
-        <div className="mx-auto max-w-[68rem] space-y-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 sm:px-8 py-5">
+        <div className="mx-auto max-w-5xl space-y-3">
           {filtered.length === 0 ? (
             <div className="flex min-h-[22rem] animate-fade-up flex-col items-center justify-center text-center">
               <div className="grid size-14 place-items-center rounded-2xl border border-fg/[0.06] bg-fg/[0.025] text-ink-500 shadow-[0_14px_40px_rgba(0,0,0,0.18)]">
@@ -169,7 +197,12 @@ function DesktopJobCard({
   onOpenSettings: () => void
 }) {
   const m = useMessages()
+  const startAlign = useStartAlign()
   const { push } = useToast()
+  const trackTitles = useMemo(
+    () => new Map(entry.tracks.map((candidate) => [candidate.id, candidate.title])),
+    [entry.tracks],
+  )
   const job = entry.job
   const done = job?.done ?? 0
   const failed = job?.failed ?? 0
@@ -226,6 +259,7 @@ function DesktopJobCard({
               className={clsx(
                 'truncate text-[13px] font-semibold text-ink-100',
                 faNumerals(entry.name),
+                startAlign,
               )}
               dir="auto"
             >
@@ -324,8 +358,7 @@ function DesktopJobCard({
 
       <ul className="max-h-60 divide-y divide-fg/[0.045] overflow-y-auto border-t border-fg/[0.045] bg-well/[0.08]">
         {trackItems.map((item) => {
-          const track = entry.tracks.find((candidate) => candidate.id === item.id)
-          const title = track?.title ?? item.id
+          const title = trackTitles.get(item.id) ?? item.id
           const state = item as JobTrack
           // On desktop the file is already on disk: a restart retires the
           // job server-side, but the path still reveals. Web links would
@@ -348,7 +381,11 @@ function DesktopJobCard({
                   <LoaderCircle className="size-3 shrink-0 animate-spin text-lime-flash" />
                 )}
                 <span
-                  className={clsx('truncate font-medium text-ink-300', faNumerals(title))}
+                  className={clsx(
+                    'truncate font-medium text-ink-300',
+                    faNumerals(title),
+                    startAlign,
+                  )}
                   dir="auto"
                 >
                   {title}
@@ -374,9 +411,9 @@ function DesktopJobCard({
                     {m.dock.retry}
                   </button>
                 ) : (
-                  <span className="text-[10px] text-ink-500">
+                  <span className="text-[10px] tabular-nums text-ink-500">
                     {state.status === 'downloading'
-                      ? `${Math.round(state.progress * 100)}%`
+                      ? `${m.app.num(Math.round(state.progress * 100))}%`
                       : (m.stages[state.status as keyof typeof m.stages] ?? state.status)}
                   </span>
                 )}

@@ -238,13 +238,19 @@ export function DesktopCommandPalette({
         </ul>
 
         {/* Footer shortcuts hint */}
-        <div className="flex items-center justify-between border-t border-fg/[0.06] bg-well/30 px-4 py-2 text-[10px] text-ink-500 font-mono">
+        <div className="flex items-center justify-between border-t border-fg/[0.06] bg-well/30 px-4 py-2 text-[10px] text-ink-500">
           <div className="flex items-center gap-3">
-            <span>↑↓ Navigate</span>
-            <span>↵ Select</span>
-            <span>Esc Close</span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="font-mono text-ink-400">↑↓</kbd> {m.palette.navigate}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="font-mono text-ink-400">↵</kbd> {m.palette.select}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="font-mono text-ink-400">Esc</kbd> {m.palette.close}
+            </span>
           </div>
-          <span className="text-lime-flash/60">Unstream Desktop</span>
+          <span className="text-lime-flash/70 font-medium">{m.desktopNav.appName}</span>
         </div>
       </div>
     </div>

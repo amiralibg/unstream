@@ -73,6 +73,7 @@ const en = {
     youtubeDisabled:
       'YouTube downloads are disabled on this instance. Use the Unstream desktop app for unlimited local downloads.',
     getApp: 'Get Desktop App',
+    offline: 'Offline — downloads will resume when back online',
   },
 
   /** The dedicated `/download` page. Version and file links resolve at run
@@ -222,6 +223,7 @@ const en = {
     openFolder: 'Open Folder',
     activeDownloads: (n: number) => `${n} active`,
     completed: 'Completed',
+    failed: 'Failed',
     musicDownloader: 'Music downloader',
     navigationLabel: 'Desktop navigation',
     noActiveDownloads: 'No active downloads',
@@ -260,6 +262,9 @@ const en = {
     openLink: 'Open this link',
     recent: 'Recent',
     empty: 'Nothing matches — press Enter to search anyway',
+    navigate: 'Navigate',
+    select: 'Select',
+    close: 'Close',
   },
 
   cookies: {
@@ -505,6 +510,8 @@ const en = {
     search: 'Search',
     cancelSearch: 'Stop searching',
     cancelOpen: 'Stop opening this link',
+    paste: 'Paste from clipboard',
+    clear: 'Clear input',
   },
 
   recent: {

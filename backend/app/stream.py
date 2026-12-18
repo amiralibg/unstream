@@ -44,11 +44,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from yt_dlp.utils import DownloadError
-
 from . import downloader, ytdlp
 from .models import Track
 from .ytdlp import base_opts
+
+
+def __getattr__(name: str):
+    if name == "DownloadError":
+        from yt_dlp.utils import DownloadError as _DownloadError
+
+        globals()["DownloadError"] = _DownloadError
+        return _DownloadError
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # Progressive formats only. HLS and DASH are playlists of fragments, which a
 # single relayed URL cannot carry; m4a first because every webview this app
@@ -176,6 +183,8 @@ def _extract(page_url: str) -> Source:
         retries=2,
         socket_timeout=15,
     )
+    from yt_dlp.utils import DownloadError
+
     try:
         info = ytdlp.run(opts, lambda ydl: ydl.extract_info(page_url, download=False))
     except DownloadError as exc:

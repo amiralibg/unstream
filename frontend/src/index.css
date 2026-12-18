@@ -636,7 +636,9 @@ input[type='range']:focus {
 }
 
 input[type='range']:focus-visible {
-  outline: none;
+  outline: 2px solid var(--color-lime-flash);
+  outline-offset: 4px;
+  border-radius: 9999px;
 }
 
 /* WebKit / Chromium / Edge / Safari / WebView2 */

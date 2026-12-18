@@ -1,4 +1,3 @@
-import axios from 'axios'
 import type { Messages } from './locales/en'
 
 export interface Track {
@@ -143,7 +142,78 @@ export interface Lyrics {
   source: string | null
 }
 
-const client = axios.create({ baseURL: '/api' })
+class HttpError extends Error {
+  status: number | null
+  data: unknown
+  constructor(message: string, status: number | null, data: unknown = null) {
+    super(message)
+    this.name = 'HttpError'
+    this.status = status
+    this.data = data
+  }
+}
+
+function isHttpError(err: unknown): err is HttpError {
+  return err instanceof HttpError
+}
+
+function buildUrl(
+  path: string,
+  params?: Record<string, string | number | boolean | undefined>,
+): string {
+  const base = `/api${path}`
+  if (!params) return base
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) qs.set(k, String(v))
+  }
+  const str = qs.toString()
+  return str ? `${base}?${str}` : base
+}
+
+async function request<T>(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  options?: {
+    params?: Record<string, string | number | boolean | undefined>
+    body?: unknown
+    signal?: AbortSignal
+  },
+): Promise<T> {
+  const url = buildUrl(path, options?.params)
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  let body: string | undefined
+  if (options?.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    body = JSON.stringify(options.body)
+  }
+  let res: Response
+  try {
+    res = await fetch(url, { method, headers, body, signal: options?.signal })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err
+    if (err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError')
+      throw err
+    throw new HttpError(err instanceof Error ? err.message : 'Network error', null)
+  }
+  const text = await res.text()
+  let data: unknown = null
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = text
+    }
+  }
+  if (!res.ok) {
+    const detail =
+      data && typeof data === 'object' && 'detail' in data
+        ? String((data as { detail: unknown }).detail)
+        : `HTTP ${res.status}`
+    throw new HttpError(detail, res.status, data)
+  }
+  return data as T
+}
 
 /** A search or link that failed because nothing could be reached, as opposed
  *  to one that was reached and said no. */
@@ -153,9 +223,11 @@ const UNREACHABLE =
 /** True when a request failed for want of a connection to the services — the
  *  case a VPN or proxy setting can fix, so the UI offers a way there. */
 export function isConnectionError(err: unknown): boolean {
-  if (!axios.isAxiosError(err)) return false
-  if (err.response?.status == null) return false
-  const detail = err.response.data?.detail
+  if (!isHttpError(err) || err.status == null) return false
+  const detail =
+    err.data && typeof err.data === 'object' && 'detail' in err.data
+      ? (err.data as { detail?: unknown }).detail
+      : undefined
   return typeof detail === 'string' && UNREACHABLE.test(detail)
 }
 
@@ -199,9 +271,12 @@ function statusFallback(status: number, m: Messages): string {
 /** Turns a thrown request into a sentence. Takes the dictionary rather than
  *  reaching for one, so it stays callable outside a React tree. */
 export function apiError(err: unknown, m: Messages): string {
-  if (axios.isAxiosError(err)) {
-    const status = err.response?.status
-    const detail = err.response?.data?.detail
+  if (isHttpError(err)) {
+    const status = err.status
+    const detail =
+      err.data && typeof err.data === 'object' && 'detail' in err.data
+        ? (err.data as { detail?: unknown }).detail
+        : undefined
     if (status == null) return m.errors.offline
     const text = typeof detail === 'string' ? detail : ''
     for (const [pattern, phrase] of ERROR_PHRASES) {
@@ -228,18 +303,16 @@ export const isCatalogUrl = (input: string) => URL_PATTERNS.some((re) => re.test
 /** True when a request ended because we aborted it, not because it failed.
  *  Everything that takes a `signal` below can end this way, and a cancelled
  *  request has no error to report — the user is the one who stopped it. */
-export const isCanceled = (err: unknown): boolean => axios.isCancel(err)
+export const isCanceled = (err: unknown): boolean =>
+  (err instanceof DOMException && err.name === 'AbortError') ||
+  (typeof err === 'object' && err !== null && (err as { name?: string }).name === 'AbortError')
 
 export async function searchCatalog(
   query: string,
   page = 0,
   signal?: AbortSignal,
 ): Promise<SearchPage> {
-  const { data } = await client.get<SearchPage>('/search', {
-    params: { q: query, page },
-    signal,
-  })
-  return data
+  return request<SearchPage>('GET', '/search', { params: { q: query, page }, signal })
 }
 
 /** Append a page, dropping anything already on screen. */
@@ -255,13 +328,11 @@ export function mergeResults(current: SearchResult[], incoming: SearchResult[]):
 }
 
 export async function getArtist(id: string, signal?: AbortSignal): Promise<ArtistDetail> {
-  const { data } = await client.get<ArtistDetail>(`/artist/${id}`, { signal })
-  return data
+  return request<ArtistDetail>('GET', `/artist/${id}`, { signal })
 }
 
 export async function resolveUrl(url: string, signal?: AbortSignal): Promise<Collection> {
-  const { data } = await client.post<Collection>('/resolve', { url }, { signal })
-  return data
+  return request<Collection>('POST', '/resolve', { body: { url }, signal })
 }
 
 export async function startDownload(
@@ -270,11 +341,13 @@ export async function startDownload(
   quality: Quality = DEFAULT_QUALITY,
   lyrics: boolean = true,
 ): Promise<string> {
-  const { data } = await client.post<{ job_id: string }>('/download', {
-    url,
-    track_ids: trackIds ?? null,
-    quality,
-    lyrics,
+  const data = await request<{ job_id: string }>('POST', '/download', {
+    body: {
+      url,
+      track_ids: trackIds ?? null,
+      quality,
+      lyrics,
+    },
   })
   return data.job_id
 }
@@ -286,7 +359,7 @@ export async function startDownload(
  *  minutes so an album download doesn't re-pay the lookup on every track, and
  *  this is the flag that says "a person asked, go and look again anyway". */
 export async function getLyrics(track: Track, refresh = false): Promise<Lyrics> {
-  const { data } = await client.get<Lyrics>('/lyrics', {
+  return request<Lyrics>('GET', '/lyrics', {
     params: {
       artist: track.artists.join(', '),
       title: track.title,
@@ -295,40 +368,38 @@ export async function getLyrics(track: Track, refresh = false): Promise<Lyrics> 
       ...(refresh ? { refresh: 1 } : {}),
     },
   })
-  return data
 }
 
 export async function getJob(jobId: string): Promise<Job> {
-  const { data } = await client.get<Job>(`/jobs/${jobId}`)
-  return data
+  return request<Job>('GET', `/jobs/${jobId}`)
 }
 
 /** Poll every unfinished job in one request. Jobs the server no longer knows
  *  are absent from the response — callers use that gap to retire them. */
 export async function getJobs(jobIds: string[]): Promise<Job[]> {
   if (jobIds.length === 0) return []
-  const { data } = await client.get<{ jobs: Job[] }>('/jobs', {
+  const data = await request<{ jobs: Job[] }>('GET', '/jobs', {
     params: { ids: jobIds.join(',') },
   })
   return data.jobs
 }
 
+export const jobsStreamUrl = (jobIds: string[]) =>
+  `/api/jobs/stream?ids=${encodeURIComponent(jobIds.join(','))}`
+
 /** Stop a running job. Answers with the job's new state — every unfinished
  *  track already `cancelled` — so the dock doesn't have to wait for the next
  *  poll to stop claiming the download is still going. */
 export async function cancelJob(jobId: string): Promise<Job> {
-  const { data } = await client.post<Job>(`/jobs/${jobId}/cancel`)
-  return data
+  return request<Job>('POST', `/jobs/${jobId}/cancel`)
 }
 
 export async function retryJob(jobId: string): Promise<Job> {
-  const { data } = await client.post<Job>(`/jobs/${jobId}/retry`)
-  return data
+  return request<Job>('POST', `/jobs/${jobId}/retry`)
 }
 
 export async function retryTrack(jobId: string, trackId: string): Promise<Job> {
-  const { data } = await client.post<Job>(`/jobs/${jobId}/tracks/${trackId}/retry`)
-  return data
+  return request<Job>('POST', `/jobs/${jobId}/tracks/${trackId}/retry`)
 }
 
 export const trackFileUrl = (jobId: string, trackId: string) =>
@@ -352,7 +423,7 @@ export interface LibraryTrack {
 }
 
 export async function getLibrary(): Promise<LibraryTrack[]> {
-  const { data } = await client.get<{ root: string; tracks: LibraryTrack[] }>('/library')
+  const data = await request<{ root: string; tracks: LibraryTrack[] }>('GET', '/library')
   return data.tracks
 }
 
@@ -368,7 +439,8 @@ export const libraryCoverUrl = (fileId: string) => `/api/library/cover/${fileId}
  *  is the caller's cue to try the online lookup. */
 export async function getLibraryLyrics(fileId: string): Promise<Lyrics | null> {
   try {
-    const { data } = await client.get<{ plain: string; synced: string; source: string }>(
+    const data = await request<{ plain: string; synced: string; source: string }>(
+      'GET',
       `/library/lyrics/${fileId}`,
     )
     // A backend older than this frontend has no such route, and the SPA
@@ -381,7 +453,7 @@ export async function getLibraryLyrics(fileId: string): Promise<Lyrics | null> {
     if (!plain && !synced) return null
     return { status: 'found', plain: plain || null, synced: synced || null, source: 'file' }
   } catch (err) {
-    if (axios.isAxiosError(err) && err.response?.status === 404) return null
+    if (isHttpError(err) && err.status === 404) return null
     throw err
   }
 }
@@ -452,49 +524,45 @@ export const libraryInput = (track: LibraryTrack): PlaylistTrackInput => ({
 })
 
 export async function getPlaylists(): Promise<PlaylistSummary[]> {
-  const { data } = await client.get<{ playlists: PlaylistSummary[] }>('/playlists')
+  const data = await request<{ playlists: PlaylistSummary[] }>('GET', '/playlists')
   return data.playlists
 }
 
 export async function getPlaylist(id: string): Promise<Playlist> {
-  const { data } = await client.get<Playlist>(`/playlists/${id}`)
-  return data
+  return request<Playlist>('GET', `/playlists/${id}`)
 }
 
 export async function createPlaylist(
   name: string,
   tracks: PlaylistTrackInput[] = [],
 ): Promise<Playlist> {
-  const { data } = await client.post<Playlist>('/playlists', { name, tracks })
-  return data
+  return request<Playlist>('POST', '/playlists', { body: { name, tracks } })
 }
 
 export async function updatePlaylist(
   id: string,
   changes: { name?: string; order?: string[] },
 ): Promise<Playlist> {
-  const { data } = await client.patch<Playlist>(`/playlists/${id}`, changes)
-  return data
+  return request<Playlist>('PATCH', `/playlists/${id}`, { body: changes })
 }
 
 export async function deletePlaylist(id: string): Promise<void> {
-  await client.delete(`/playlists/${id}`)
+  await request<void>('DELETE', `/playlists/${id}`)
 }
 
 export async function addToPlaylist(
   id: string,
   tracks: PlaylistTrackInput[],
 ): Promise<{ playlist: Playlist; added: number; skipped: number }> {
-  const { data } = await client.post<{ playlist: Playlist; added: number; skipped: number }>(
+  return request<{ playlist: Playlist; added: number; skipped: number }>(
+    'POST',
     `/playlists/${id}/tracks`,
-    { tracks },
+    { body: { tracks } },
   )
-  return data
 }
 
 export async function removeFromPlaylist(id: string, uid: string): Promise<Playlist> {
-  const { data } = await client.delete<Playlist>(`/playlists/${id}/tracks/${uid}`)
-  return data
+  return request<Playlist>('DELETE', `/playlists/${id}/tracks/${uid}`)
 }
 
 /** Download every song in the playlist that isn't on disk yet, as one job. */
@@ -503,12 +571,11 @@ export async function downloadPlaylist(
   quality: Quality,
   lyrics: boolean,
 ): Promise<{ job_id: string; name: string; tracks: { id: string; title: string }[] }> {
-  const { data } = await client.post<{
+  return request<{
     job_id: string
     name: string
     tracks: { id: string; title: string }[]
-  }>(`/playlists/${id}/download`, { quality, lyrics })
-  return data
+  }>('POST', `/playlists/${id}/download`, { body: { quality, lyrics } })
 }
 
 /** One song known only by its metadata — what the player has for a stream.
@@ -518,12 +585,11 @@ export async function downloadSong(
   quality: Quality,
   lyrics: boolean,
 ): Promise<{ job_id: string; name: string; tracks: { id: string; title: string }[] }> {
-  const { data } = await client.post<{
+  return request<{
     job_id: string
     name: string
     tracks: { id: string; title: string }[]
-  }>('/download/song', { ...song, quality, lyrics })
-  return data
+  }>('POST', '/download/song', { body: { ...song, quality, lyrics } })
 }
 
 export type PlaylistFormat = 'json' | 'm3u8'
@@ -534,16 +600,15 @@ export async function exportPlaylist(
   id: string,
   format: PlaylistFormat,
 ): Promise<{ path: string; dir: string; filename: string }> {
-  const { data } = await client.post<{ path: string; dir: string; filename: string }>(
+  return request<{ path: string; dir: string; filename: string }>(
+    'POST',
     `/playlists/${id}/export`,
-    { format },
+    { body: { format } },
   )
-  return data
 }
 
 export async function importPlaylist(text: string, filename: string): Promise<Playlist> {
-  const { data } = await client.post<Playlist>('/playlists/import', { text, filename })
-  return data
+  return request<Playlist>('POST', '/playlists/import', { body: { text, filename } })
 }
 
 /** Full-length playback of a song that isn't on disk, relayed by the backend
@@ -582,7 +647,7 @@ export async function getRecommendations(
   artist: string,
   signal?: AbortSignal,
 ): Promise<Recommendation[]> {
-  const { data } = await client.get<{ tracks: Recommendation[] }>('/recommend', {
+  const data = await request<{ tracks: Recommendation[] }>('GET', '/recommend', {
     params: { title, artist },
     signal,
   })

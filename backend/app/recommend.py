@@ -27,8 +27,6 @@ import random
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from yt_dlp import YoutubeDL
-
 from . import deezer, downloader, playlists, ytdlp
 from .models import ProviderError, Track
 
@@ -128,6 +126,8 @@ def _youtube_mix(title: str, artist: str, limit: int) -> list[Track]:
         retries=2,
         socket_timeout=15,
     )
+    from yt_dlp import YoutubeDL
+
     with YoutubeDL(opts) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}&list=RD{vid}", download=False)
     entries = [e for e in (info or {}).get("entries") or [] if e and e.get("id") != vid]

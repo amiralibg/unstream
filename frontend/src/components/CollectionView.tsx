@@ -4,6 +4,7 @@ import {
   Archive,
   Check,
   Download,
+  FolderOpen,
   Link2,
   ListPlus,
   LoaderCircle,
@@ -21,14 +22,19 @@ import {
   type JobTrack,
   type Track,
 } from '../lib/api'
+import { isDesktop, openFolder, revealFile } from '../lib/desktop'
 import { useDownloads } from '../lib/downloads'
 import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
 import { useOptionalPlayer } from '../lib/player'
 import { streamQueueItem, useAddToPlaylist } from '../lib/playlists'
 import { useToast } from '../lib/toast'
+import { useVirtualRows } from '../lib/virtual'
 import { LyricsSheet } from './LyricsSheet'
 import { SongMenu } from './SongMenu'
 import { TrackRow } from './TrackRow'
+
+const COLLECTION_ROW_HEIGHT = 65
+const VIRTUALIZE_THRESHOLD = 40
 
 interface Props {
   url: string
@@ -130,8 +136,15 @@ export function CollectionView({ url, collection }: Props) {
   const failedTotal = entries.reduce((n, e) => n + (e.job?.failed ?? 0), 0)
   const allFinished = entries.length > 0 && !running
   const allTracksDone = collection.tracks.every((t) => jobTracks.get(t.id)?.state.status === 'done')
-  // ZIP covers one job — offer it for the newest job that has files.
+  // ZIP covers one job on the web; on desktop the files are already on disk so
+  // we offer "Open folder" instead of creating a redundant archive.
+  const desktop = isDesktop()
   const zipEntry = [...entries].reverse().find((e) => (e.job?.done ?? 0) > 0)
+  const shouldVirtualize = collection.tracks.length > VIRTUALIZE_THRESHOLD
+  const virtualRows = useVirtualRows({
+    count: shouldVirtualize ? collection.tracks.length : 0,
+    rowHeight: COLLECTION_ROW_HEIGHT,
+  })
 
   return (
     <section className="overflow-hidden rounded-panel border border-ink-700 bg-ink-900">
@@ -230,16 +243,32 @@ export function CollectionView({ url, collection }: Props) {
               <Link2 className="size-4" />
             )}
           </button>
-          {zipEntry && (zipEntry.job?.total ?? zipEntry.tracks.length) > 1 && (
-            <a
-              href={jobZipUrl(zipEntry.jobId)}
-              download
-              className="flex animate-pop items-center gap-1.5 rounded-btn border border-ink-600 px-4 py-2.5 text-mini font-medium text-ink-100 transition duration-200 hover:border-ink-400 active:scale-[0.98]"
-            >
-              <Archive className="size-4" />
-              ZIP ({m.app.num(zipEntry.job!.done)})
-            </a>
-          )}
+          {zipEntry &&
+            (desktop ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const firstDone = zipEntry.job?.tracks.find((t) => t.path)
+                  if (firstDone?.path) void revealFile(firstDone.path)
+                  else if (zipEntry.job?.dir) void openFolder(zipEntry.job.dir)
+                }}
+                className="flex animate-pop items-center gap-1.5 rounded-btn border border-ink-600 px-4 py-2.5 text-mini font-medium text-ink-100 transition duration-200 hover:border-lime-flash/50 hover:text-lime-flash active:scale-[0.98]"
+              >
+                <FolderOpen className="size-4" />
+                {m.dock.openFolder}
+              </button>
+            ) : (
+              (zipEntry.job?.total ?? zipEntry.tracks.length) > 1 && (
+                <a
+                  href={jobZipUrl(zipEntry.jobId)}
+                  download
+                  className="flex animate-pop items-center gap-1.5 rounded-btn border border-ink-600 px-4 py-2.5 text-mini font-medium text-ink-100 transition duration-200 hover:border-ink-400 active:scale-[0.98]"
+                >
+                  <Archive className="size-4" />
+                  ZIP ({m.app.num(zipEntry.job!.done)})
+                </a>
+              )
+            ))}
           {selected.size > 0 ? (
             <>
               <button
@@ -339,56 +368,119 @@ export function CollectionView({ url, collection }: Props) {
         </div>
       )}
 
-      <ol className="stagger">
-        {collection.tracks.map((track, index) => {
-          const tj = jobTracks.get(track.id)
-          const queuing = startTrack.isPending && startTrack.variables?.id === track.id
-          return (
-            <TrackRow
-              key={`${track.id}-${index}`}
-              style={{ '--i': index } as CSSProperties}
-              index={index + 1}
-              track={track}
-              jobId={tj?.jobId ?? null}
-              state={tj?.state}
-              downloading={queuing}
-              onDownload={tj ? undefined : () => startTrack.mutate(track)}
-              selected={selected.has(track.id)}
-              onToggleSelect={
-                collection.tracks.length > 1 ? () => toggleSelect(track.id) : undefined
-              }
-              onLyrics={() => setLyricsTrack(track)}
-              onPlay={
-                player
-                  ? () => {
-                      const id = streamQueueItem(track).id
-                      if (player.current?.id === id) player.toggle()
-                      else player.playQueue(streamItems(), index)
+      {shouldVirtualize ? (
+        <div
+          ref={virtualRows.scrollRef}
+          onScroll={virtualRows.onScroll}
+          className="max-h-[68vh] overflow-y-auto"
+        >
+          <div style={{ height: virtualRows.totalHeight }} className="relative">
+            <ol
+              className="absolute inset-x-0 top-0"
+              style={{ transform: `translateY(${virtualRows.offsetTop}px)` }}
+            >
+              {collection.tracks.slice(virtualRows.start, virtualRows.end).map((track, offset) => {
+                const index = virtualRows.start + offset
+                const tj = jobTracks.get(track.id)
+                const queuing = startTrack.isPending && startTrack.variables?.id === track.id
+                return (
+                  <TrackRow
+                    key={`${track.id}-${index}`}
+                    style={{ height: COLLECTION_ROW_HEIGHT }}
+                    index={index + 1}
+                    track={track}
+                    jobId={tj?.jobId ?? null}
+                    state={tj?.state}
+                    downloading={queuing}
+                    onDownload={tj ? undefined : () => startTrack.mutate(track)}
+                    selected={selected.has(track.id)}
+                    onToggleSelect={() => toggleSelect(track.id)}
+                    onLyrics={() => setLyricsTrack(track)}
+                    onPlay={
+                      player
+                        ? () => {
+                            const id = streamQueueItem(track).id
+                            if (player.current?.id === id) player.toggle()
+                            else player.playQueue(streamItems(), index)
+                          }
+                        : undefined
                     }
-                  : undefined
-              }
-              playback={
-                player
-                  ? {
-                      active: player.current?.id === streamQueueItem(track).id,
-                      playing: player.playing,
-                      loading: player.loading,
+                    playback={
+                      player
+                        ? {
+                            active: player.current?.id === streamQueueItem(track).id,
+                            playing: player.playing,
+                            loading: player.loading,
+                          }
+                        : undefined
                     }
-                  : undefined
-              }
-              menu={
-                player ? (
-                  <SongMenu
-                    songs={() => [trackInput(track)]}
-                    items={() => [streamQueueItem(track)]}
-                    className="tap-target grid size-8 shrink-0 place-items-center rounded-ctl border border-ink-700 text-ink-400 transition duration-200 hover:border-lime-flash/50 hover:text-lime-flash active:scale-90 pointer-fine:opacity-60 pointer-fine:group-hover:opacity-100"
+                    menu={
+                      player ? (
+                        <SongMenu
+                          songs={() => [trackInput(track)]}
+                          items={() => [streamQueueItem(track)]}
+                          className="tap-target grid size-8 shrink-0 place-items-center rounded-ctl border border-ink-700 text-ink-400 transition duration-200 hover:border-lime-flash/50 hover:text-lime-flash active:scale-90 pointer-fine:opacity-60 pointer-fine:group-hover:opacity-100"
+                        />
+                      ) : undefined
+                    }
                   />
-                ) : undefined
-              }
-            />
-          )
-        })}
-      </ol>
+                )
+              })}
+            </ol>
+          </div>
+        </div>
+      ) : (
+        <ol className="stagger">
+          {collection.tracks.map((track, index) => {
+            const tj = jobTracks.get(track.id)
+            const queuing = startTrack.isPending && startTrack.variables?.id === track.id
+            return (
+              <TrackRow
+                key={`${track.id}-${index}`}
+                style={{ '--i': index } as CSSProperties}
+                index={index + 1}
+                track={track}
+                jobId={tj?.jobId ?? null}
+                state={tj?.state}
+                downloading={queuing}
+                onDownload={tj ? undefined : () => startTrack.mutate(track)}
+                selected={selected.has(track.id)}
+                onToggleSelect={
+                  collection.tracks.length > 1 ? () => toggleSelect(track.id) : undefined
+                }
+                onLyrics={() => setLyricsTrack(track)}
+                onPlay={
+                  player
+                    ? () => {
+                        const id = streamQueueItem(track).id
+                        if (player.current?.id === id) player.toggle()
+                        else player.playQueue(streamItems(), index)
+                      }
+                    : undefined
+                }
+                playback={
+                  player
+                    ? {
+                        active: player.current?.id === streamQueueItem(track).id,
+                        playing: player.playing,
+                        loading: player.loading,
+                      }
+                    : undefined
+                }
+                menu={
+                  player ? (
+                    <SongMenu
+                      songs={() => [trackInput(track)]}
+                      items={() => [streamQueueItem(track)]}
+                      className="tap-target grid size-8 shrink-0 place-items-center rounded-ctl border border-ink-700 text-ink-400 transition duration-200 hover:border-lime-flash/50 hover:text-lime-flash active:scale-90 pointer-fine:opacity-60 pointer-fine:group-hover:opacity-100"
+                    />
+                  ) : undefined
+                }
+              />
+            )
+          })}
+        </ol>
+      )}
 
       {allFinished && (
         <p className="flex animate-fade-up items-center gap-2 border-t border-ink-800 px-5 py-3.5 text-mini text-ink-300">

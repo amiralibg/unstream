@@ -19,12 +19,38 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from yt_dlp import YoutubeDL
-from yt_dlp.cookies import extract_cookies_from_browser
-from yt_dlp.utils import DownloadError as YtdlpError
-
 from . import net
 from .models import Collection, ProviderError, SearchResult, Track
+
+
+# Lazy-loaded yt_dlp symbols; kept accessible as module attributes so tests
+# can reference `ytdlp.YtdlpError` or monkeypatch `ytdlp.YoutubeDL` without
+# eagerly importing yt_dlp at startup.
+YoutubeDL = None
+
+
+def __getattr__(name: str):
+    if name == "YtdlpError":
+        from yt_dlp.utils import DownloadError as _YtdlpError
+
+        globals()["YtdlpError"] = _YtdlpError
+        return _YtdlpError
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _youtube_dl():
+    if YoutubeDL is not None:
+        return YoutubeDL
+    from yt_dlp import YoutubeDL as _YDL
+
+    return _YDL
+
+
+def extract_cookies_from_browser(browser: str, logger=None):
+    """Lazy wrapper so importing `app.ytdlp` doesn't eagerly load `yt_dlp`."""
+    from yt_dlp.cookies import extract_cookies_from_browser as _extract
+
+    return _extract(browser, logger=logger)
 
 # YouTube bot-checks datacenter IPs ("Sign in to confirm you're not a bot")
 # long before it bothers a home connection, which is why downloads can work
@@ -279,19 +305,22 @@ def run(opts: dict, action):
     never retried.
     """
     global _pin_refused
+    from yt_dlp.utils import DownloadError as YtdlpError
+
+    ydl_cls = _youtube_dl()
     fallback = without_pinned_clients(opts)
     if _pin_refused and fallback is not None:
         # YouTube already refused the pin in this process; trying it again
         # costs ~20s of retries per song before the default gets its turn.
-        with YoutubeDL(fallback) as ydl:
+        with ydl_cls(fallback) as ydl:
             return action(ydl)
     try:
-        with YoutubeDL(opts) as ydl:
+        with ydl_cls(opts) as ydl:
             return action(ydl)
     except YtdlpError as exc:
         if fallback is None or "[youtube]" not in str(exc):
             raise
-    with YoutubeDL(fallback) as ydl:
+    with ydl_cls(fallback) as ydl:
         result = action(ydl)
     _pin_refused = True
     return result
@@ -301,7 +330,7 @@ def is_desktop() -> bool:
     return os.getenv("UNSTREAM_DESKTOP", "").lower() in ("1", "true", "yes")
 
 
-def base_opts(**extra) -> dict:
+def base_opts(*, include_cookies: bool = True, **extra) -> dict:
     """Options every yt-dlp call in the project shares."""
     opts = {"quiet": True, "no_warnings": True, **extra}
     if REMOTE_COMPONENTS:
@@ -317,13 +346,14 @@ def base_opts(**extra) -> dict:
     proxy = net.ytdlp_proxy()
     if proxy is not None:
         opts["proxy"] = proxy
-    if COOKIEFILE_LIVE:
-        opts["cookiefile"] = COOKIEFILE_LIVE
-    browser = cookies_from_browser()
-    if browser and browser_cookie_status(browser)["ok"]:
-        # yt-dlp reads the live store at extraction time, so switching
-        # browsers takes effect on the next download with no restart.
-        opts["cookiesfrombrowser"] = (browser,)
+    if include_cookies:
+        if COOKIEFILE_LIVE:
+            opts["cookiefile"] = COOKIEFILE_LIVE
+        browser = cookies_from_browser()
+        if browser and browser_cookie_status(browser)["ok"]:
+            # yt-dlp reads the live store at extraction time, so switching
+            # browsers takes effect on the next download with no restart.
+            opts["cookiesfrombrowser"] = (browser,)
     # Copied rather than mutated: `extra` belongs to the caller, and the
     # dict inside it would outlive this call.
     args = dict(opts.get("extractor_args") or {})
@@ -395,13 +425,23 @@ _JS_RUNTIMES = (
 )
 
 
+_js_runtime_cache: tuple[str, str | None] | None = None
+
+
 def _js_runtime() -> str | None:
-    """Which JS runtime is on PATH, if any — None means challenges can't be
-    solved and YouTube will hand back videos with no audio on them."""
+    """Which JS runtime is on PATH, if any — cached per PATH value."""
+    global _js_runtime_cache
+    path_env = os.environ.get("PATH", "")
+    cached = _js_runtime_cache
+    if cached is not None and cached[0] == path_env:
+        return cached[1]
+    found: str | None = None
     for runtime, binary in _JS_RUNTIMES:
         if shutil.which(binary):
-            return runtime
-    return None
+            found = runtime
+            break
+    _js_runtime_cache = (path_env, found)
+    return found
 
 
 _YOUTUBE_RE = re.compile(
@@ -433,8 +473,12 @@ def is_supported_url(url: str) -> bool:
     return is_youtube_url(url) or is_soundcloud_url(url)
 
 
-def _extract(url_or_query: str, *, flat: bool = True) -> dict:
+def _extract(url_or_query: str, *, flat: bool = True, include_cookies: bool = True) -> dict:
+    from yt_dlp import YoutubeDL
+    from yt_dlp.utils import DownloadError as YtdlpError
+
     opts = base_opts(
+        include_cookies=include_cookies,
         extract_flat="in_playlist" if flat else False,
         skip_download=True,
         retries=2,
@@ -571,7 +615,8 @@ def _search(
     # paging means asking for everything through the end of the page and
     # dropping the head. Flat extraction keeps that cheap.
     try:
-        info = _extract(f"{prefix}{offset + limit}:{query}")
+        # Flat searches don't need browser cookie DB decryption.
+        info = _extract(f"{prefix}{offset + limit}:{query}", include_cookies=False)
     except ProviderError:
         return []  # search is aggregated; one silent source is fine
     results = []

@@ -1,5 +1,3 @@
-import axios from 'axios'
-
 export interface Slice {
   key: string
   count: number
@@ -74,22 +72,18 @@ export const clearToken = () => localStorage.removeItem(TOKEN_KEY)
 export class AuthError extends Error {}
 
 async function get<T>(path: string, token: string): Promise<T> {
-  try {
-    const { data } = await axios.get<T>(path, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    return data
-  } catch (err) {
-    if (axios.isAxiosError(err)) {
-      const status = err.response?.status
-      if (status === 401) throw new AuthError('That token was not accepted.')
-      if (status === 429) throw new AuthError('Too many bad tokens. Wait a few minutes.')
-      if (status === 503)
-        throw new AuthError('Analytics is off — set ADMIN_TOKEN on the api service.')
-      throw new Error((err.response?.data as { detail?: string })?.detail ?? err.message)
-    }
-    throw err
+  const res = await fetch(path, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  })
+  if (!res.ok) {
+    if (res.status === 401) throw new AuthError('That token was not accepted.')
+    if (res.status === 429) throw new AuthError('Too many bad tokens. Wait a few minutes.')
+    if (res.status === 503)
+      throw new AuthError('Analytics is off — set ADMIN_TOKEN on the api service.')
+    const data = (await res.json().catch(() => null)) as { detail?: string } | null
+    throw new Error(data?.detail ?? `HTTP ${res.status}`)
   }
+  return (await res.json()) as T
 }
 
 export const fetchStats = (token: string, days: number) =>

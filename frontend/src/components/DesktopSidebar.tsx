@@ -2,12 +2,11 @@ import { useEffect, useState } from 'react'
 import {
   ArrowDownToLine,
   AudioLines,
+  Clock,
   FolderOpen,
   Library,
   ListMusic,
   LoaderCircle,
-  Pause,
-  Play,
   Search,
   Settings,
 } from 'lucide-react'
@@ -21,33 +20,35 @@ import {
   type DesktopInfo,
 } from '../lib/desktop'
 import { useDownloads } from '../lib/downloads'
-import { useMessages } from '../lib/i18n'
-import { usePlayer } from '../lib/player'
+import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
 import { usePlaylists } from '../lib/playlists'
-import { Artwork, PlayingBars, PlaylistCover } from './Artwork'
+import type { RecentSearch } from '../lib/recent'
+import { PlaylistCover } from './Artwork'
 
 export type DesktopTab = 'search' | 'downloads' | 'library' | 'playlists' | 'settings'
 
 interface DesktopSidebarProps {
   activeTab: DesktopTab
   onSelectTab: (tab: DesktopTab) => void
-  onOpenKaraoke?: () => void
   /** The playlist open in the Playlists tab, highlighted in the list here. */
   activePlaylist?: string | null
   onOpenPlaylist?: (id: string) => void
+  recent?: RecentSearch[]
+  onPickRecent?: (query: string) => void
 }
 
 export function DesktopSidebar({
   activeTab,
   onSelectTab,
-  onOpenKaraoke,
   activePlaylist,
   onOpenPlaylist,
+  recent = [],
+  onPickRecent,
 }: DesktopSidebarProps) {
   const m = useMessages()
+  const startAlign = useStartAlign()
   const { data: playlists } = usePlaylists()
   const { activeCount, entries } = useDownloads()
-  const { current, playing, toggle } = usePlayer()
   const [downloadsDir, setDownloadsDir] = useState<string>('')
   const [info, setInfo] = useState<DesktopInfo | null>(null)
   const isMac = isMacOS()
@@ -105,6 +106,8 @@ export function DesktopSidebar({
     },
   ] as const
 
+  const sidebarRecents = recent.slice(0, 4)
+
   return (
     <aside
       className="flex h-full w-[14.5rem] shrink-0 select-none flex-col border-e border-fg/[0.06] bg-shell/95 text-ink-300 backdrop-blur-xl"
@@ -124,8 +127,8 @@ export function DesktopSidebar({
             <span className="block truncate font-display text-sm font-bold tracking-tight text-ink-100 group-hover:text-lime-flash transition-colors">
               {m.app.name}
             </span>
-            <span className="rounded bg-lime-flash/15 px-1.5 pb-0.2 pt-1 text-[9px] font-bold text-lime-flash">
-              v{info?.version || __APP_VERSION__}
+            <span className="rounded bg-lime-flash/15 px-1.5 py-0.5 text-[9px] font-bold leading-none text-lime-flash tabular-nums">
+              v{m.app.num(info?.version || __APP_VERSION__)}
             </span>
           </span>
           <span className="block truncate text-[10px] font-medium text-ink-500">
@@ -183,10 +186,10 @@ export function DesktopSidebar({
         })}
       </nav>
 
-      {/* The person's playlists, one click from anywhere */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
+      {/* Playlists & Recent Searches Quick-Jump */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2 space-y-3">
         {playlists && playlists.length > 0 && (
-          <>
+          <div>
             <p className="px-3 pb-1.5 pt-1 text-[10px] font-semibold text-ink-500">
               {m.desktopNav.playlists}
             </p>
@@ -211,68 +214,50 @@ export function DesktopSidebar({
                     rounded="rounded-md"
                     iconClassName="size-3"
                   />
-                  <span className="min-w-0 flex-1 truncate text-[12px] font-medium" dir="auto">
+                  <span
+                    className={clsx(
+                      'min-w-0 flex-1 truncate text-[12px] font-medium',
+                      startAlign,
+                      faNumerals(playlist.name),
+                    )}
+                    dir="auto"
+                  >
                     {playlist.name}
                   </span>
                 </button>
               )
             })}
-          </>
+          </div>
+        )}
+
+        {sidebarRecents.length > 0 && onPickRecent && (
+          <div className="border-t border-fg/[0.06] pt-3">
+            <p className="mb-1.5 flex items-center gap-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-ink-500">
+              <Clock className="size-3 shrink-0" />
+              <span>{m.recent.heading}</span>
+            </p>
+            <ul className="space-y-0.5">
+              {sidebarRecents.map((item) => (
+                <li key={item.input}>
+                  <button
+                    type="button"
+                    onClick={() => onPickRecent(item.input)}
+                    dir="auto"
+                    className={clsx(
+                      'w-full truncate rounded-ctl px-2.5 py-1.5 text-[11px] font-medium text-ink-400 transition hover:bg-fg/[0.04] hover:text-ink-100',
+                      startAlign,
+                      faNumerals(item.input),
+                    )}
+                    title={item.input}
+                  >
+                    {item.input}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
-
-      {/* Now Playing Mini-Player in Sidebar (if active) */}
-      {current && (
-        <div className="mx-2.5 mb-2 rounded-panel border border-fg/[0.08] bg-fg/[0.035] p-2.5 shadow-lg backdrop-blur-md">
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onOpenKaraoke}
-              className="relative size-10 shrink-0 overflow-hidden rounded-ctl shadow-md group/art"
-              title={m.player.karaoke}
-            >
-              <Artwork
-                src={current.coverUrl}
-                alt={current.title}
-                className="size-full object-cover"
-              />
-              {playing && (
-                <div className="absolute inset-0 grid place-items-center bg-black/40">
-                  <PlayingBars className="h-3 text-lime-flash" />
-                </div>
-              )}
-            </button>
-
-            <div className="min-w-0 flex-1 cursor-pointer" onClick={onOpenKaraoke}>
-              <p
-                className="truncate text-mini font-semibold text-ink-100 hover:text-lime-flash transition-colors text-start"
-                dir="auto"
-              >
-                {current.title}
-              </p>
-              <p className="truncate text-[10px] text-ink-400 text-start" dir="auto">
-                {current.artist}
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                toggle()
-              }}
-              className="grid size-7 shrink-0 place-items-center rounded-full bg-lime-flash text-lime-ink transition hover:bg-lime-soft active:scale-95 shadow-sm"
-              title={playing ? m.player.pause : m.player.play}
-            >
-              {playing ? (
-                <Pause className="size-3.5 fill-current" />
-              ) : (
-                <Play className="size-3.5 fill-current translate-x-[0.5px]" />
-              )}
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Downloads Directory */}
       <div className="border-t border-fg/[0.06] p-3 space-y-2 bg-well/20">

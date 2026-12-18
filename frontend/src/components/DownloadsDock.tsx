@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Archive,
   ArrowDownToLine,
@@ -54,10 +54,12 @@ function inFlightFraction(job: Job): number {
 function TrackLine({
   entry,
   state,
+  title,
   showBar = true,
 }: {
   entry: DownloadEntry
   state: JobTrack
+  title: string
   /** False when the card above is already drawing this track's progress. */
   showBar?: boolean
 }) {
@@ -66,8 +68,6 @@ function TrackLine({
   const { retryOne } = useDownloads()
   const { push } = useToast()
   const [retrying, setRetrying] = useState(false)
-  const track = entry.tracks.find((t) => t.id === state.id)
-  const title = track ? track.title : state.id
   const available = state.status === 'done' && !entry.expired
   // "original" can land as m4a or opus depending on the upload, so the file
   // itself is the only honest source for this label.
@@ -206,6 +206,10 @@ function JobCard({ entry, capped = true }: { entry: DownloadEntry; capped?: bool
   const { push } = useToast()
   const m = useMessages()
   const startAlign = useStartAlign()
+  const trackTitles = useMemo(
+    () => new Map(entry.tracks.map((t) => [t.id, t.title])),
+    [entry.tracks],
+  )
   const job = entry.job
   const done = job?.done ?? 0
   const failed = job?.failed ?? 0
@@ -411,7 +415,13 @@ function JobCard({ entry, capped = true }: { entry: DownloadEntry; capped?: bool
       )}
       <ul className={clsx('py-1.5', capped && 'max-h-44 overflow-y-auto')}>
         {(job?.tracks ?? []).map((state) => (
-          <TrackLine key={state.id} entry={entry} state={state} showBar={total > 1} />
+          <TrackLine
+            key={state.id}
+            entry={entry}
+            state={state}
+            title={trackTitles.get(state.id) ?? state.id}
+            showBar={total > 1}
+          />
         ))}
         {!job && (
           <li className="flex items-center gap-2.5 px-4 py-1.5 text-mini text-ink-400">

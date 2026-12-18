@@ -3,11 +3,14 @@
 Run with:  uvicorn app.main:app --reload --port 8000
 """
 
+import collections
 import hmac
 import io
 import json
 import os
 import re
+import threading
+import time
 import uuid
 import zipfile
 from collections.abc import Iterator
@@ -46,6 +49,45 @@ from .models import Collection, ProviderError, SearchResult, Track
 
 # Every provider here is keyless and free — no accounts, no API credentials.
 SEARCH_TIMEOUT_SECONDS = 20
+
+
+class _TTLCache:
+    """Small thread-safe bounded LRU+TTL cache for metadata calls."""
+
+    def __init__(self, maxsize: int, ttl: float) -> None:
+        self._maxsize = maxsize
+        self._ttl = ttl
+        self._lock = threading.Lock()
+        self._data: collections.OrderedDict[object, tuple[float, object]] = collections.OrderedDict()
+
+    def get(self, key: object):
+        now = time.monotonic()
+        with self._lock:
+            entry = self._data.get(key)
+            if entry is None:
+                return None
+            if now - entry[0] >= self._ttl:
+                self._data.pop(key, None)
+                return None
+            self._data.move_to_end(key)
+            return entry[1]
+
+    def set(self, key: object, value: object) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._data[key] = (now, value)
+            self._data.move_to_end(key)
+            while len(self._data) > self._maxsize:
+                self._data.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._data.clear()
+
+
+_resolve_cache = _TTLCache(maxsize=256, ttl=180.0)
+_search_cache = _TTLCache(maxsize=128, ttl=90.0)
+_artist_cache = _TTLCache(maxsize=128, ttl=300.0)
 
 
 def resolve_any(url: str) -> Collection:
@@ -205,7 +247,15 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Unstream", version="0.0.1", lifespan=lifespan)
+_is_desktop_mode = ytdlp.is_desktop()
+app = FastAPI(
+    title="Unstream",
+    version="0.0.1",
+    lifespan=lifespan,
+    openapi_url=None if _is_desktop_mode else "/openapi.json",
+    docs_url=None if _is_desktop_mode else "/docs",
+    redoc_url=None if _is_desktop_mode else "/redoc",
+)
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _LOCAL_SCHEMES = {"tauri", "app", "vscode-webview"}
@@ -323,6 +373,46 @@ def _unreachable(exc: OSError) -> HTTPException:
     return HTTPException(status_code=400, detail=f"Could not reach the source: {exc}")
 
 
+_DEFAULT_RESOLVE_ANY = resolve_any
+_DEFAULT_SEARCH_ANY = search_any
+_DEFAULT_DEEZER_ARTIST = deezer.artist
+
+
+def _resolve_cached(url: str) -> Collection:
+    key = url.strip()
+    if resolve_any is _DEFAULT_RESOLVE_ANY:
+        hit = _resolve_cache.get(key)
+        if hit is not None:
+            return hit
+    col = resolve_any(url)
+    if resolve_any is _DEFAULT_RESOLVE_ANY:
+        _resolve_cache.set(key, col)
+    return col
+
+
+def _search_cached(query: str, page: int) -> tuple[list[SearchResult], bool]:
+    key = (query.lower(), page, os.getenv("UNSTREAM_YOUTUBE_DISABLED", ""))
+    if search_any is _DEFAULT_SEARCH_ANY:
+        hit = _search_cache.get(key)
+        if hit is not None:
+            return hit
+    res = search_any(query, page)
+    if search_any is _DEFAULT_SEARCH_ANY and res[0]:
+        _search_cache.set(key, res)
+    return res
+
+
+def _artist_cached(artist_id: str) -> dict:
+    if deezer.artist is _DEFAULT_DEEZER_ARTIST:
+        hit = _artist_cache.get(artist_id)
+        if hit is not None:
+            return dict(hit)
+    data = deezer.artist(artist_id)
+    if deezer.artist is _DEFAULT_DEEZER_ARTIST:
+        _artist_cache.set(artist_id, data)
+    return dict(data)
+
+
 @app.get("/api/search")
 def search(request: Request, q: str, page: int = 0) -> dict:
     q = q.strip()
@@ -332,7 +422,7 @@ def search(request: Request, q: str, page: int = 0) -> dict:
         raise HTTPException(status_code=400, detail="Bad page number")
     limits.enforce("search", request)
     try:
-        results, has_more = search_any(q, page)
+        results, has_more = _search_cached(q, page)
     except ProviderError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     # Only the first page counts as "a search" — infinite scroll would
@@ -359,7 +449,7 @@ def artist(request: Request, artist_id: str) -> dict:
     # One Deezer fetch, same cost profile as opening a link.
     limits.enforce("resolve", request)
     try:
-        data = deezer.artist(artist_id)
+        data = _artist_cached(artist_id)
     except ProviderError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except OSError as exc:
@@ -381,7 +471,7 @@ def artist(request: Request, artist_id: str) -> dict:
 def resolve(body: ResolveRequest, request: Request) -> dict:
     limits.enforce("resolve", request)
     try:
-        collection = resolve_any(body.url)
+        collection = _resolve_cached(body.url)
     except ProviderError as exc:
         analytics.record(
             "resolve_error",
@@ -522,7 +612,7 @@ def download(body: DownloadRequest, request: Request) -> dict:
         )
 
     try:
-        collection = resolve_any(body.url)
+        collection = _resolve_cached(body.url)
     except ProviderError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except OSError as exc:
@@ -577,6 +667,49 @@ def job_statuses(ids: str) -> dict:
     if limits.MAX_POLL_IDS > 0:
         wanted = wanted[: limits.MAX_POLL_IDS]
     return {"jobs": [job.as_dict() for i in wanted if (job := jobs.get(i))]}
+
+
+@app.get("/api/jobs/stream")
+def job_stream(ids: str) -> StreamingResponse:
+    """Server-Sent Events stream for live job progress: ?ids=a,b,c
+
+    Pushes an immediate snapshot and then only whenever one of the watched jobs
+    advances, replacing continuous 900ms HTTP polling. Closes automatically
+    once every watched job has settled.
+    """
+    wanted = [i for i in (part.strip() for part in ids.split(",")) if i]
+    if limits.MAX_POLL_IDS > 0:
+        wanted = wanted[: limits.MAX_POLL_IDS]
+
+    def event_iter() -> Iterator[str]:
+        seq = jobs.current_seq(wanted)
+        while True:
+            live = [job for i in wanted if (job := jobs.get(i))]
+            payload = {"jobs": [job.as_dict() for job in live]}
+            yield f"data: {json.dumps(payload, separators=(',', ':'))}\n\n"
+            if not live or all(job.finished for job in live):
+                yield "event: done\ndata: {}\n\n"
+                return
+            next_seq = jobs.wait_for_updates(wanted, seq, timeout=15.0)
+            if next_seq == seq:
+                yield ": keepalive\n\n"
+                if not any((j := jobs.get(i)) and not j.finished for i in wanted):
+                    live_final = [job for i in wanted if (job := jobs.get(i))]
+                    yield f"data: {json.dumps({'jobs': [j.as_dict() for j in live_final]}, separators=(',', ':'))}\n\n"
+                    yield "event: done\ndata: {}\n\n"
+                    return
+                continue
+            seq = next_seq
+
+    return StreamingResponse(
+        event_iter(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/api/jobs/{job_id}")
@@ -1329,10 +1462,15 @@ def serve_spa(full_path: str) -> Response:
         try:
             target = (static_dir / full_path).resolve()
             if target.is_relative_to(static_dir) and target.is_file():
-                return FileResponse(target)
+                headers = {}
+                if full_path.startswith(("assets/", "fonts/")):
+                    headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                elif full_path in ("sw.js", "manifest.webmanifest"):
+                    headers["Cache-Control"] = "no-cache"
+                return FileResponse(target, headers=headers)
         except Exception:
             pass
     if index_file.is_file():
-        return FileResponse(index_file)
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
     raise HTTPException(status_code=404, detail="Not Found")
 

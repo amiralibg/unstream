@@ -69,6 +69,7 @@ const fa: Messages = {
     youtubeDisabled:
       'دانلود از یوتیوب روی این سرور غیرفعال است. برای دانلود نامحدود آهنگ‌ها از برنامه دسکتاپ آنستریم استفاده کنید.',
     getApp: 'دریافت برنامه دسکتاپ',
+    offline: 'آفلاین هستی — دانلودها بعد از وصل شدن ادامه پیدا می‌کنن',
   },
 
   download: {
@@ -202,6 +203,7 @@ const fa: Messages = {
     openFolder: 'باز کردن پوشه',
     activeDownloads: (n: number) => `${fd(n)} در حال دانلود`,
     completed: 'تمام‌شده',
+    failed: 'ناموفق',
     musicDownloader: 'دانلودکننده موسیقی',
     navigationLabel: 'ناوبری برنامه دسکتاپ',
     noActiveDownloads: 'دانلود فعالی نیست',
@@ -240,6 +242,9 @@ const fa: Messages = {
     openLink: 'باز کردن این لینک',
     recent: 'اخیر',
     empty: 'چیزی پیدا نشد — اینتر بزن تا همان را جستجو کند',
+    navigate: 'جابه‌جایی',
+    select: 'انتخاب',
+    close: 'بستن',
   },
 
   cookies: {
@@ -477,6 +482,8 @@ const fa: Messages = {
     search: 'جستجو',
     cancelSearch: 'لغو جستجو',
     cancelOpen: 'لغو باز کردن لینک',
+    paste: 'پیست از کلیپ‌بورد',
+    clear: 'پاک کردن متن',
   },
 
   recent: {
