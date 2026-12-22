@@ -212,3 +212,57 @@ def test_a_synced_sidecar_still_answers_with_the_words(monkeypatch, tmp_path):
     body = client.get(f"/api/library/lyrics/{ids['No Tags Here']}").json()
     assert "[00:04.50]" in body["synced"]
     assert body["plain"] == "one\ntwo"  # timestamps and [ar:] stripped
+
+
+def test_tag_cache_persists_across_cold_restart(monkeypatch, tmp_path):
+    """After a cold restart clears memory, SQLite hydrates unchanged files without re-reading mutagen."""
+    root = _tree(tmp_path)
+    monkeypatch.setattr(jobs, "DOWNLOADS_DIR", root)
+    monkeypatch.setattr(library, "DB_PATH", tmp_path / "library.db")
+    library._db_conn = None
+    library._db_loaded_roots.clear()
+    library._tag_cache.clear()
+
+    first = library.scan()
+    assert len(first) == 2
+
+    # Simulate a fresh process restart: clear in-memory caches and fail if _read_tags is called.
+    library._tag_cache.clear()
+    library._db_loaded_roots.clear()
+    calls = {"read": 0}
+    orig_read = library._read_tags
+
+    def counting_read(path):
+        calls["read"] += 1
+        return orig_read(path)
+
+    monkeypatch.setattr(library, "_read_tags", counting_read)
+    second = library.scan()
+    assert len(second) == 2
+    assert calls["read"] == 0
+    assert {t.title for t in second} == {"Party", "No Tags Here"}
+
+
+def test_jobs_stream_sse_emits_snapshot_and_done(monkeypatch):
+    client = TestClient(main.app)
+    job = jobs.Job(id="sse-test-1", name="Test Album", quality="320")
+    job.tracks["t1"] = jobs.TrackState(
+        track=jobs.Track(
+            id="t1",
+            title="Song",
+            artists=["Artist"],
+            album="Album",
+            duration_ms=180_000,
+            cover_url=None,
+        ),
+        filename="Artist - Song",
+        status="done",
+        progress=1.0,
+    )
+    monkeypatch.setitem(jobs._jobs, job.id, job)
+
+    res = client.get(f"/api/jobs/stream?ids={job.id}")
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/event-stream")
+    assert "sse-test-1" in res.text
+    assert "event: done" in res.text

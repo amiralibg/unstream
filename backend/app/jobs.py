@@ -16,6 +16,7 @@ off — the sweeper exists because a public server's disk is shared with
 strangers, which is not true of a laptop or a NAS.
 """
 
+import collections
 import os
 import shutil
 import threading
@@ -67,8 +68,102 @@ _SWEEP_INTERVAL_SECONDS = 600
 DOWNLOAD_WORKERS = max(1, int(os.getenv("DOWNLOAD_WORKERS", "3")))
 _executor = ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS)
 
+# Fair per-job round-robin dispatcher: instead of dumping 200 tracks of a
+# playlist into a single FIFO queue (which starves a single-track download
+# started right after), we keep per-job pending queues and pull one track
+# per job in turn whenever a worker slot frees up.
+_sched_lock = threading.Lock()
+_sched_queues: collections.OrderedDict[str, collections.deque[tuple["Job", "TrackState", int]]] = (
+    collections.OrderedDict()
+)
+_sched_active = 0
+
+
+def _sched_pop_locked() -> tuple["Job", "TrackState", int] | None:
+    while _sched_queues:
+        job_id, dq = next(iter(_sched_queues.items()))
+        if not dq:
+            _sched_queues.pop(job_id, None)
+            continue
+        item = dq.popleft()
+        if dq:
+            _sched_queues.move_to_end(job_id)
+        else:
+            _sched_queues.pop(job_id, None)
+        return item
+    return None
+
+
+def _sched_pump() -> None:
+    global _sched_active
+    to_run: list[tuple[Job, TrackState, int]] = []
+    with _sched_lock:
+        while _sched_active < DOWNLOAD_WORKERS:
+            nxt = _sched_pop_locked()
+            if nxt is None:
+                break
+            _sched_active += 1
+            to_run.append(nxt)
+    for job, state, generation in to_run:
+        _executor.submit(_run_scheduled_track, job, state, generation)
+
+
+def _run_scheduled_track(job: "Job", state: "TrackState", generation: int) -> None:
+    global _sched_active
+    try:
+        _run_track(job, state, generation)
+    finally:
+        with _sched_lock:
+            _sched_active = max(0, _sched_active - 1)
+        _sched_pump()
+
+
+def _enqueue_tracks(job: "Job", items: list[tuple["TrackState", int]]) -> None:
+    if not items:
+        return
+    with _sched_lock:
+        dq = _sched_queues.get(job.id)
+        if dq is None:
+            dq = collections.deque()
+            _sched_queues[job.id] = dq
+        for state, generation in items:
+            dq.append((job, state, generation))
+    _sched_pump()
+
 
 SETTLED = ("done", "error", "cancelled")
+
+# Monotonic sequence number + condition variable for SSE push notifications.
+_events_cond = threading.Condition()
+_events_seq = 0
+_job_seq: dict[str, int] = {}
+
+
+def _notify_job(job_id: str) -> None:
+    global _events_seq
+    with _events_cond:
+        _events_seq += 1
+        _job_seq[job_id] = _events_seq
+        _events_cond.notify_all()
+
+
+def current_seq(job_ids: list[str]) -> int:
+    with _events_cond:
+        return max((_job_seq.get(jid, 0) for jid in job_ids), default=0)
+
+
+def wait_for_updates(job_ids: list[str], after_seq: int, timeout: float = 15.0) -> int:
+    """Block until any job in `job_ids` advances past `after_seq`, or timeout."""
+    deadline = time.monotonic() + timeout
+    with _events_cond:
+        while True:
+            latest = max((_job_seq.get(jid, 0) for jid in job_ids), default=0)
+            if latest > after_seq:
+                return latest
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return latest
+            _events_cond.wait(timeout=remaining)
 
 
 @dataclass
@@ -80,6 +175,8 @@ class TrackState:
     progress: float = 0.0
     error: str | None = None
     file_path: Path | None = None
+    # Cached resolved string so polling 500 done tracks never runs 500 realpath() syscalls.
+    _resolved_path: str | None = None
     # Bumped every time this track is called off or re-queued. A worker
     # captures it when it starts and compares on every check, so a cancel
     # is per-track: clearing the job-wide flag to retry one track cannot
@@ -87,6 +184,8 @@ class TrackState:
     generation: int = 0
 
     def as_dict(self) -> dict:
+        if self.file_path is not None and self._resolved_path is None:
+            self._resolved_path = str(self.file_path.resolve())
         return {
             "id": self.track.id,
             "status": self.status,
@@ -97,7 +196,7 @@ class TrackState:
             "error_kind": net.error_kind(self.error),
             # "mp3" / "m4a" / "opus" — the UI labels its save link with it.
             "ext": self.file_path.suffix.lstrip(".") if self.file_path else None,
-            "path": str(self.file_path.resolve()) if self.file_path else None,
+            "path": self._resolved_path if self.file_path else None,
         }
 
 
@@ -124,11 +223,20 @@ class Job:
     stopped: threading.Event = field(default_factory=threading.Event)
 
     folder_name: str = ""
+    _resolved_dir_base: Path | None = None
+    _resolved_dir_str: str | None = None
 
     @property
     def dir(self) -> Path:
         target = self.folder_name or self.id
         return DOWNLOADS_DIR / target
+
+    def resolved_dir(self) -> str:
+        base = DOWNLOADS_DIR
+        if self._resolved_dir_str is None or self._resolved_dir_base != base:
+            self._resolved_dir_base = base
+            self._resolved_dir_str = str(self.dir.resolve())
+        return self._resolved_dir_str
 
     @property
     def finished(self) -> bool:
@@ -145,7 +253,7 @@ class Job:
             "id": self.id,
             "name": self.name,
             "quality": self.quality,
-            "dir": str(self.dir.resolve()),
+            "dir": self.resolved_dir(),
             "tracks": states,
             "done": done,
             "failed": failed,
@@ -221,15 +329,23 @@ def _run_track(job: Job, state: TrackState, generation: int) -> None:
         # already written the status; there is nothing to do but not start.
         return
 
+    last_notify = 0.0
+
     def on_progress(stage: str, fraction: float) -> None:
+        nonlocal last_notify
         with job.lock:
             # Reporting a stage after cancel() has settled this track would
             # walk it back out of a terminal state, and the UI would show a
             # cancelled download carrying on.
             if cancelled():
                 return
+            changed_stage = state.status != stage
             state.status = stage
             state.progress = fraction
+        now = time.monotonic()
+        if changed_stage or (now - last_notify) >= 0.15:
+            last_notify = now
+            _notify_job(job.id)
 
     # Which upload the download settled on, and on which try — the pipeline
     # can fall back through YouTube search to SoundCloud, so neither is
@@ -262,6 +378,8 @@ def _run_track(job: Job, state: TrackState, generation: int) -> None:
             state.status = "done"
             state.progress = 1.0
             state.file_path = path
+            state._resolved_path = str(path.resolve())
+        _notify_job(job.id)
         analytics.record(
             "track_done",
             visitor=job.visitor or None,
@@ -283,12 +401,14 @@ def _run_track(job: Job, state: TrackState, generation: int) -> None:
             if state.generation == generation:
                 state.status = "cancelled"
                 state.progress = 0.0
+        _notify_job(job.id)
     except Exception as exc:  # any failure marks just this track, not the job
         with job.lock:
             if state.generation != generation:
                 return  # superseded by a retry; that attempt owns the status
             state.status = "error"
             state.error = str(exc)
+        _notify_job(job.id)
         analytics.record(
             "track_error",
             visitor=job.visitor or None,
@@ -333,8 +453,8 @@ def start(
         used.add(stem.lower())
         job.tracks[track.id] = TrackState(track=track, filename=stem)
     _jobs[job.id] = job
-    for state in job.tracks.values():
-        _executor.submit(_run_track, job, state, state.generation)
+    _notify_job(job.id)
+    _enqueue_tracks(job, [(state, state.generation) for state in job.tracks.values()])
     return job
 
 
@@ -367,6 +487,9 @@ def cancel(job: Job) -> int:
             state.status = "cancelled"
             state.progress = 0.0
             stopped += 1
+    with _sched_lock:
+        _sched_queues.pop(job.id, None)
+    _notify_job(job.id)
     return stopped
 
 
@@ -399,7 +522,8 @@ def retry_track(job: Job, track_id: str) -> bool:
         _requeue(state)
         job.stopped.clear()
         generation = state.generation
-    _executor.submit(_run_track, job, state, generation)
+    _notify_job(job.id)
+    _enqueue_tracks(job, [(state, generation)])
     return True
 
 
@@ -418,8 +542,8 @@ def retry_failed(job: Job) -> int:
             _requeue(state)
         job.stopped.clear()
         queued = [(state, state.generation) for state in failed]
-    for state, generation in queued:
-        _executor.submit(_run_track, job, state, generation)
+    _notify_job(job.id)
+    _enqueue_tracks(job, queued)
     return len(failed)
 
 

@@ -14,6 +14,7 @@ import {
   downloadPlaylist,
   getJobs,
   isQuality,
+  jobsStreamUrl,
   resolveUrl,
   retryJob,
   retryTrack,
@@ -58,17 +59,20 @@ export interface DownloadEntry {
   cancelling?: boolean
 }
 
-interface DownloadsContextValue {
-  entries: DownloadEntry[]
-  activeCount: number
-  panelOpen: boolean
-  setPanelOpen: (open: boolean) => void
+interface DownloadSettingsValue {
   /** Audio quality every new job is started at; persisted across sessions. */
   quality: Quality
   setQuality: (quality: Quality) => void
   /** Whether new jobs embed lyrics in the finished files' tags. */
   embedLyrics: boolean
   setEmbedLyrics: (embed: boolean) => void
+}
+
+interface DownloadsContextValue extends DownloadSettingsValue {
+  entries: DownloadEntry[]
+  activeCount: number
+  panelOpen: boolean
+  setPanelOpen: (open: boolean) => void
   start: (url: string, collection: Collection, trackIds?: string[]) => Promise<void>
   /** One-click download of a single search result: resolve, then queue. */
   startFromResult: (result: SearchResult) => Promise<void>
@@ -84,12 +88,14 @@ interface DownloadsContextValue {
   retry: (jobId: string) => Promise<void>
   retryOne: (jobId: string, trackId: string) => Promise<void>
   dismiss: (jobId: string) => void
+  clearFinished: () => void
   /** Latest entry started from this URL — lets CollectionView show inline progress. */
   entryForUrl: (url: string) => DownloadEntry | undefined
   /** Every entry started from this URL (per-track jobs share the collection URL). */
   entriesForUrl: (url: string) => DownloadEntry[]
 }
 
+const DownloadSettingsContext = createContext<DownloadSettingsValue | null>(null)
 const DownloadsContext = createContext<DownloadsContextValue | null>(null)
 
 /** The key a playlist's download jobs are filed under. Not a real link — a
@@ -100,6 +106,8 @@ export const playlistDownloadUrl = (playlistId: string) => `playlist:${playlistI
  *  player bar can find its job without the song having a link. */
 export const songDownloadUrl = (song: PlaylistTrackInput) =>
   `song:${song.title.toLowerCase()}|${(song.artists[0] ?? '').toLowerCase()}`
+
+const MAX_BATCH_IDS = 40
 
 const isFinished = (e: DownloadEntry) => e.job?.finished ?? false
 /** Nothing more will ever arrive for this entry, so stop polling it. */
@@ -329,127 +337,213 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     setEntries((prev) => prev.filter((e) => e.jobId !== jobId))
   }, [])
 
-  // One request per tick, however many jobs are in flight.
-  // Adaptive: pause while the tab is hidden, back off while the backend is
-  // unreachable, and skip the state update when nothing actually changed so
-  // idle cards don't re-render every tick.
-  useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | null = null
-    let failures = 0
-    const BASE_MS = 900
-    const BACKOFF_MS = 3000
+  const clearFinished = useCallback(() => {
+    setEntries((prev) => prev.filter((e) => !isSettled(e)))
+  }, [])
 
-    const schedule = (ms: number) => {
-      if (timer) clearInterval(timer)
-      timer = setInterval(tick, ms)
-    }
+  // Merge a batch of backend job snapshots into state, retiring any watched
+  // job id absent from the backend response.
+  const applySnapshot = useCallback((watchedIds: string[], polled: Job[]) => {
+    const fresh = new Map(polled.map((job) => [job.id, job]))
+    const missing = new Set(watchedIds.filter((id) => !fresh.has(id)))
+    if (fresh.size === 0 && missing.size === 0) return
 
-    const tick = async () => {
-      if (typeof document !== 'undefined' && document.hidden) return
-      const pending = entriesRef.current.filter((e) => !isSettled(e))
-      if (pending.length === 0) return
-
-      let polled: Job[]
-      try {
-        polled = await getJobs(pending.map((e) => e.jobId))
-      } catch {
-        // Network blip, a 429, or the sidecar restarting — back off instead
-        // of hammering it at full rate, then recover on the next success.
-        failures += 1
-        if (failures === 2) schedule(BACKOFF_MS)
-        return
-      }
-      if (failures > 0) {
-        failures = 0
-        schedule(BASE_MS)
-      }
-      const fresh = new Map(polled.map((job) => [job.id, job]))
-      // Unanswered ids are gone for good — retire them rather than poll on.
-      const missing = pending.filter((e) => !fresh.has(e.jobId)).map((e) => e.jobId)
-      if (fresh.size === 0 && missing.length === 0) return
-
-      const now = Date.now()
-      // No new payload and no ETA movement — leave state alone so memoised
-      // cards below don't re-render on an identical tick.
-      setEntries((prev) => {
-        let changed = false
-        const next = prev.map((e) => {
-          if (missing.includes(e.jobId)) {
-            samplesRef.current.delete(e.jobId)
-            if (!e.expired || e.etaSeconds !== null) {
-              changed = true
-              return { ...e, expired: true, etaSeconds: null }
-            }
-            return e
-          }
-          const job = fresh.get(e.jobId)
-          if (!job) return e
-          // ETA: settle-rate over a ~45s sliding window of polls.
-          const settled = job.done + job.failed
-          const samples = samplesRef.current.get(e.jobId) ?? []
-          samples.push({ t: now, settled })
-          while (samples.length > 2 && now - samples[0].t > 45000) samples.shift()
-          let etaSeconds: number | null = null
-          if (job.finished) {
-            samplesRef.current.delete(e.jobId)
-          } else {
-            samplesRef.current.set(e.jobId, samples)
-            const first = samples[0]
-            const dt = (now - first.t) / 1000
-            const dSettled = settled - first.settled
-            if (dt > 3 && dSettled > 0) {
-              etaSeconds = Math.max(1, Math.round((job.total - settled) / (dSettled / dt)))
-            }
-          }
-          if (e.job !== job || e.etaSeconds !== etaSeconds) {
-            // Fresh payloads are new objects every poll — compare what the UI
-            // actually renders before deciding this tick changed anything.
-            if (jobSignature(e.job, e.etaSeconds) !== jobSignature(job, etaSeconds)) {
-              changed = true
-              return { ...e, job, etaSeconds }
-            }
+    const now = Date.now()
+    setEntries((prev) => {
+      let changed = false
+      const next = prev.map((e) => {
+        if (missing.has(e.jobId)) {
+          samplesRef.current.delete(e.jobId)
+          if (!e.expired || e.etaSeconds !== null) {
+            changed = true
+            return { ...e, expired: true, etaSeconds: null }
           }
           return e
-        })
-        return changed ? next : prev
+        }
+        const job = fresh.get(e.jobId)
+        if (!job) return e
+        // ETA: settle-rate over a ~45s sliding window of updates.
+        const settled = job.done + job.failed
+        const samples = samplesRef.current.get(e.jobId) ?? []
+        samples.push({ t: now, settled })
+        while (samples.length > 2 && now - samples[0].t > 45000) samples.shift()
+        let etaSeconds: number | null = null
+        if (job.finished) {
+          samplesRef.current.delete(e.jobId)
+        } else {
+          samplesRef.current.set(e.jobId, samples)
+          const first = samples[0]
+          const dt = (now - first.t) / 1000
+          const dSettled = settled - first.settled
+          if (dt > 3 && dSettled > 0) {
+            etaSeconds = Math.max(1, Math.round((job.total - settled) / (dSettled / dt)))
+          }
+        }
+        if (e.job !== job || e.etaSeconds !== etaSeconds) {
+          if (jobSignature(e.job, e.etaSeconds) !== jobSignature(job, etaSeconds)) {
+            changed = true
+            return { ...e, job, etaSeconds }
+          }
+        }
+        return e
       })
+      return changed ? next : prev
+    })
+  }, [])
+
+  // Stable string key of unsettled job IDs: when empty, zero timers and zero
+  // EventSource connections run.
+  const pendingKey = useMemo(
+    () =>
+      entries
+        .filter((e) => !isSettled(e))
+        .map((e) => e.jobId)
+        .join(','),
+    [entries],
+  )
+
+  // Live updates via SSE (`/api/jobs/stream`) when jobs are active, with
+  // automatic chunking (<=40 ids per batch so MAX_POLL_IDS never falsely
+  // expires entries) and graceful polling fallback if SSE fails.
+  useEffect(() => {
+    if (!pendingKey) return
+    const allIds = pendingKey.split(',').filter(Boolean)
+    if (allIds.length === 0) return
+
+    let closed = false
+    let pollTimer: ReturnType<typeof setInterval> | null = null
+    let sseErrors = 0
+    let pollFailures = 0
+    const sources: EventSource[] = []
+
+    const chunks: string[][] = []
+    for (let i = 0; i < allIds.length; i += MAX_BATCH_IDS) {
+      chunks.push(allIds.slice(i, i + MAX_BATCH_IDS))
     }
-    void tick() // restored entries are stale; don't wait for the interval
-    schedule(BASE_MS)
-    // A hidden tab keeps no visible progress — poll on return instead.
+
+    const pollOnce = async () => {
+      if (closed || (typeof document !== 'undefined' && document.hidden)) return
+      try {
+        for (const batch of chunks) {
+          const polled = await getJobs(batch)
+          if (closed) return
+          applySnapshot(batch, polled)
+        }
+        if (pollFailures > 0) {
+          pollFailures = 0
+          startPolling(1200)
+        }
+      } catch {
+        pollFailures += 1
+        if (pollFailures === 2) startPolling(3000)
+      }
+    }
+
+    const stopSSE = () => {
+      for (const es of sources) es.close()
+      sources.length = 0
+    }
+
+    const startPolling = (ms: number) => {
+      if (pollTimer) clearInterval(pollTimer)
+      pollTimer = setInterval(() => void pollOnce(), ms)
+    }
+
+    const startSSE = () => {
+      stopSSE()
+      if (typeof EventSource === 'undefined') {
+        void pollOnce()
+        startPolling(1200)
+        return
+      }
+      for (const batch of chunks) {
+        const es = new EventSource(jobsStreamUrl(batch))
+        es.onmessage = (ev) => {
+          if (closed) return
+          sseErrors = 0
+          try {
+            const parsed = JSON.parse(ev.data) as { jobs?: Job[] }
+            if (Array.isArray(parsed.jobs)) applySnapshot(batch, parsed.jobs)
+          } catch {
+            // ignore malformed frame
+          }
+        }
+        es.addEventListener('done', () => {
+          es.close()
+        })
+        es.onerror = () => {
+          if (closed) return
+          sseErrors += 1
+          if (sseErrors >= 2) {
+            // Fall back to adaptive polling if a proxy blocks SSE.
+            stopSSE()
+            void pollOnce()
+            startPolling(1200)
+          }
+        }
+        sources.push(es)
+      }
+    }
+
+    startSSE()
+
     const onVisible = () => {
-      if (!document.hidden) void tick()
+      if (!document.hidden && !closed) {
+        if (pollTimer) void pollOnce()
+        else if (sources.every((s) => s.readyState === EventSource.CLOSED)) startSSE()
+      }
     }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onVisible)
     return () => {
-      if (timer) clearInterval(timer)
+      closed = true
+      stopSSE()
+      if (pollTimer) clearInterval(pollTimer)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }
-  }, [])
+  }, [pendingKey, applySnapshot])
 
-  // A reload — including the silent one main.tsx performs on a hidden tab when
-  // a release ships — must not destroy tracking for a running job.
+  // Debounced persistence to localStorage so active progress ticks don't
+  // synchronously serialize the entire queue on every frame/event.
   useEffect(() => {
-    try {
-      if (entries.length === 0) localStorage.removeItem(JOBS_KEY)
-      else localStorage.setItem(JOBS_KEY, JSON.stringify(entries.slice(-MAX_STORED_JOBS)))
-    } catch {
-      // Quota or private mode; the session still tracks everything in memory.
+    const flush = () => {
+      try {
+        const latest = entriesRef.current
+        if (latest.length === 0) localStorage.removeItem(JOBS_KEY)
+        else localStorage.setItem(JOBS_KEY, JSON.stringify(latest.slice(-MAX_STORED_JOBS)))
+      } catch {
+        // Quota or private mode; the session still tracks everything in memory.
+      }
+    }
+    const timer = setTimeout(flush, 500)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pagehide', flush)
     }
   }, [entries])
 
   const activeCount = useMemo(() => entries.filter((e) => !isSettled(e)).length, [entries])
 
-  const entriesForUrl = useCallback(
-    (url: string) => entriesRef.current.filter((e) => e.url === url),
-    // entries in deps so consumers re-render as polling updates arrive
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [entries],
-  )
+  const entriesByUrl = useMemo(() => {
+    const map = new Map<string, DownloadEntry[]>()
+    for (const e of entries) {
+      const list = map.get(e.url)
+      if (list) list.push(e)
+      else map.set(e.url, [e])
+    }
+    return map
+  }, [entries])
 
-  const entryForUrl = useCallback((url: string) => entriesForUrl(url).at(-1), [entriesForUrl])
+  const entriesForUrl = useCallback((url: string) => entriesByUrl.get(url) ?? [], [entriesByUrl])
+
+  const entryForUrl = useCallback((url: string) => entriesByUrl.get(url)?.at(-1), [entriesByUrl])
+
+  const settingsValue = useMemo<DownloadSettingsValue>(
+    () => ({ quality, setQuality, embedLyrics, setEmbedLyrics }),
+    [quality, setQuality, embedLyrics, setEmbedLyrics],
+  )
 
   const value = useMemo(
     () => ({
@@ -469,6 +563,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       retry,
       retryOne,
       dismiss,
+      clearFinished,
       entryForUrl,
       entriesForUrl,
     }),
@@ -488,12 +583,23 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       retry,
       retryOne,
       dismiss,
+      clearFinished,
       entryForUrl,
       entriesForUrl,
     ],
   )
 
-  return <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>
+  return (
+    <DownloadSettingsContext.Provider value={settingsValue}>
+      <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>
+    </DownloadSettingsContext.Provider>
+  )
+}
+
+export function useDownloadSettings(): DownloadSettingsValue {
+  const ctx = useContext(DownloadSettingsContext)
+  if (!ctx) throw new Error('useDownloadSettings must be used inside <DownloadsProvider>')
+  return ctx
 }
 
 export function useDownloads(): DownloadsContextValue {

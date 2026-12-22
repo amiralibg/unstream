@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { CircleAlert, CircleCheck, Info, X } from 'lucide-react'
 import clsx from 'clsx'
 import { useMessages } from './i18n'
@@ -50,8 +58,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [dismiss],
   )
 
+  const contextValue = useMemo(() => ({ push }), [push])
+
   return (
-    <ToastContext.Provider value={{ push }}>
+    <ToastContext.Provider value={contextValue}>
       {children}
       {/* Full-bleed on phones (a 20rem card floating in a 24rem viewport reads
           as a misplaced desktop element), a corner card from sm up. The dock

@@ -33,6 +33,7 @@ export function ArtistView({ artist, onPick }: Props) {
             className={clsx(
               'mt-1 truncate font-display text-2xl font-bold',
               faNumerals(artist.name),
+              startAlign,
             )}
             dir="auto"
           >

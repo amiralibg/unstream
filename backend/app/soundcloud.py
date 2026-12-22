@@ -20,8 +20,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from urllib.request import Request, urlopen
 
+from . import net
 from .models import Collection, ProviderError, SearchResult, Track
 
 _API = "https://api-v2.soundcloud.com"
@@ -51,9 +51,9 @@ def is_soundcloud_url(url: str) -> bool:
 
 
 def _fetch(url: str) -> str:
-    req = Request(url, headers={"User-Agent": _USER_AGENT})
-    with urlopen(req, timeout=15) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+    return net.fetch_bytes(url, headers={"User-Agent": _USER_AGENT}, timeout=15).decode(
+        "utf-8", errors="replace"
+    )
 
 
 def _scrape_client_id() -> str:
@@ -204,11 +204,20 @@ def _hydrate_playlist_tracks(stubs: list[dict]) -> list[dict]:
     if not stub_ids:
         return stubs
     hydrated: dict[int, dict] = {}
-    for i in range(0, len(stub_ids), 50):  # the API caps ids= at 50 per call
-        batch = ",".join(str(track_id) for track_id in stub_ids[i : i + 50])
-        page = _api("/tracks", ids=batch)
+    batches = [
+        ",".join(str(track_id) for track_id in stub_ids[i : i + 50])
+        for i in range(0, len(stub_ids), 50)
+    ]
+    if len(batches) == 1:
+        page = _api("/tracks", ids=batches[0])
         for item in page if isinstance(page, list) else []:
             hydrated[item["id"]] = item
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+            pages = list(pool.map(lambda b: _api("/tracks", ids=b), batches))
+        for page in pages:
+            for item in page if isinstance(page, list) else []:
+                hydrated[item["id"]] = item
     return [hydrated.get(item.get("id"), item) for item in stubs]
 
 

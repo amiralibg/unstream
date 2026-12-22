@@ -1,12 +1,20 @@
-import { invoke } from '@tauri-apps/api/core'
-import { revealItemInDir, openPath } from '@tauri-apps/plugin-opener'
-import { open } from '@tauri-apps/plugin-dialog'
-import { check, type Update } from '@tauri-apps/plugin-updater'
-import {
-  isPermissionGranted,
-  requestPermission,
-  sendNotification,
-} from '@tauri-apps/plugin-notification'
+import type { Update } from '@tauri-apps/plugin-updater'
+
+let coreMod: Promise<typeof import('@tauri-apps/api/core')> | null = null
+async function invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  coreMod ??= import('@tauri-apps/api/core')
+  const mod = await coreMod
+  return mod.invoke<T>(cmd, args)
+}
+
+/** Notify the Tauri shell that the React app has mounted its first frame so
+ *  the splash screen closes immediately without a blank window flash. */
+let readySignalled = false
+export function signalAppReady(): void {
+  if (readySignalled || !isDesktop()) return
+  readySignalled = true
+  void invoke('app_ready').catch(() => {})
+}
 
 export function isDesktop(): boolean {
   return (
@@ -255,6 +263,7 @@ export async function runDiagnosis(): Promise<Diagnosis> {
 export async function pickDownloadsDir(): Promise<string | null> {
   if (!isDesktop()) return null
   try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
     const selected = await open({
       directory: true,
       multiple: false,
@@ -273,6 +282,7 @@ export async function pickDownloadsDir(): Promise<string | null> {
 export async function revealFile(filePath: string): Promise<void> {
   if (!isDesktop() || !filePath) return
   try {
+    const { revealItemInDir } = await import('@tauri-apps/plugin-opener')
     await revealItemInDir(filePath)
   } catch (err) {
     console.error('Failed to reveal file:', err)
@@ -282,6 +292,7 @@ export async function revealFile(filePath: string): Promise<void> {
 export async function openFolder(folderPath: string): Promise<void> {
   if (!isDesktop() || !folderPath) return
   try {
+    const { openPath } = await import('@tauri-apps/plugin-opener')
     await openPath(folderPath)
   } catch (err) {
     console.error('Failed to open folder:', err)
@@ -317,6 +328,7 @@ export async function checkForAppUpdates(): Promise<{
 } | null> {
   if (!isDesktop()) return null
   try {
+    const { check } = await import('@tauri-apps/plugin-updater')
     const update = await check()
     pendingUpdate = update
     if (update) {
@@ -389,6 +401,8 @@ export async function focusMainWindow(): Promise<void> {
 export async function notifyDownloadComplete(title: string, body: string): Promise<void> {
   if (!isDesktop()) return
   try {
+    const { isPermissionGranted, requestPermission, sendNotification } =
+      await import('@tauri-apps/plugin-notification')
     let granted = await isPermissionGranted()
     if (!granted) {
       const perm = await requestPermission()
@@ -416,7 +430,7 @@ export async function downloadAndInstallUpdate(
 ): Promise<boolean> {
   if (!isDesktop()) return false
   try {
-    const update = pendingUpdate ?? (await check())
+    const update = pendingUpdate ?? (await (await import('@tauri-apps/plugin-updater')).check())
     if (!update) return false
     let total: number | null = null
     let downloaded = 0

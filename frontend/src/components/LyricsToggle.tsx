@@ -1,6 +1,6 @@
 import { Captions, CaptionsOff } from 'lucide-react'
 import clsx from 'clsx'
-import { useDownloads } from '../lib/downloads'
+import { useDownloadSettings } from '../lib/downloads'
 import { useMessages } from '../lib/i18n'
 
 /** Switch for whether new downloads embed lyrics in their tags.
@@ -17,7 +17,7 @@ import { useMessages } from '../lib/i18n'
  *  thing lime is not allowed to mark here (see QualityPicker).
  */
 export function LyricsToggle({ className }: { className?: string }) {
-  const { embedLyrics, setEmbedLyrics } = useDownloads()
+  const { embedLyrics, setEmbedLyrics } = useDownloadSettings()
   const m = useMessages()
 
   const options = [

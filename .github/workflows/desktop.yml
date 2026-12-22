@@ -27,7 +27,7 @@ jobs:
       matrix:
         platform:
           - name: macOS-arm64
-            os: macos-14
+            os: macos-15
             target: aarch64-apple-darwin
             qjs: qjs-darwin-arm64
           # No Intel runners exist anymore (macos-13 is retired — a job pinned
@@ -36,7 +36,7 @@ jobs:
           # for the Python sidecar, a static Intel ffmpeg, and
           # `--target x86_64-apple-darwin` for the Rust shell.
           - name: macOS-x64
-            os: macos-14
+            os: macos-15
             target: x86_64-apple-darwin
             qjs: qjs-darwin-x86_64
           - name: Linux-x64
@@ -348,6 +348,23 @@ jobs:
             console.log("building version", version);
           '
 
+      # Tauri's bundler downloads AppRun into its tool cache with mode 0770,
+      # and that mode survives into the AppImage as AppRun.wrapped, owned by
+      # root. FUSE mounts ignore it, but a kernel mount (firejail --appimage,
+      # which the AppImage catalog tests with) enforces it, and AppRun dies
+      # with "Permission denied". The bundler only downloads AppRun when the
+      # cache lacks it, so put an executable copy there first.
+      - name: Seed an executable AppRun (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          ARCH="${{ matrix.platform.target }}"
+          ARCH="${ARCH%%-*}"
+          mkdir -p "$HOME/.cache/tauri"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$HOME/.cache/tauri/AppRun-$ARCH" \
+            "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-$ARCH"
+          chmod 755 "$HOME/.cache/tauri/AppRun-$ARCH"
+
       - name: Build Tauri App
         uses: tauri-apps/tauri-action@v0
         env:
@@ -364,3 +381,19 @@ jobs:
           releaseBody: "See release assets below for macOS, Windows, and Linux."
           releaseDraft: false
           prerelease: false
+
+      # The seeded AppRun only helps while Tauri keeps that cache file name;
+      # if it changes, the 0770 copy comes back without any build error.
+      - name: Check AppImage file modes (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          APPIMAGE=$(ls desktop/src-tauri/target/${{ matrix.platform.target }}/release/bundle/appimage/*.AppImage)
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/$APPIMAGE" --appimage-extract > /dev/null
+          BAD=$(find squashfs-root -type f -perm -u+x ! -perm -o+x)
+          if [ -n "$BAD" ]; then
+            echo "Executable only for owner/group, so a kernel mount cannot run them:" >&2
+            echo "$BAD" >&2
+            exit 1
+          fi

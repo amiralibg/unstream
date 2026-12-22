@@ -7,10 +7,11 @@ makes pasted music.apple.com links resolvable. Playlists aren't exposed.
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlencode, urlparse
-from urllib.request import Request, urlopen
 
+from . import net
 from .models import Collection, ProviderError, SearchResult, Track
 
 _API = "https://itunes.apple.com"
@@ -26,8 +27,8 @@ def is_itunes_url(url: str) -> bool:
 def _get(path: str, **params) -> list[dict]:
     url = f"{_API}{path}?{urlencode(params)}"
     try:
-        with urlopen(Request(url), timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        raw = net.fetch_bytes(url, timeout=15)
+        data = json.loads(raw.decode("utf-8"))
     except URLError as exc:
         raise ProviderError(f"Could not reach iTunes: {exc.reason}") from exc
     except OSError as exc:
@@ -71,7 +72,12 @@ def search(query: str, page: int = 0) -> list[SearchResult]:
     limit = min(API_MAX, offset + PAGE_QUOTA)
 
     results: list[SearchResult] = []
-    songs = _get("/search", term=query, media="music", entity="song", limit=limit)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        songs_fut = pool.submit(_get, "/search", term=query, media="music", entity="song", limit=limit)
+        albums_fut = pool.submit(_get, "/search", term=query, media="music", entity="album", limit=limit)
+        songs = songs_fut.result()
+        albums = albums_fut.result()
+
     for item in songs[offset:]:
         if not item.get("trackViewUrl"):
             continue
@@ -86,7 +92,6 @@ def search(query: str, page: int = 0) -> list[SearchResult]:
                 source="itunes",
             )
         )
-    albums = _get("/search", term=query, media="music", entity="album", limit=limit)
     for item in albums[offset:]:
         if not item.get("collectionViewUrl"):
             continue

@@ -13,13 +13,20 @@ costs one stat() per file instead of two file opens, which is what lets the
 library view refetch freely while a download is writing into the same folder.
 """
 
+import collections
 import hashlib
 import os
 import re
+import sqlite3
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from . import jobs, lyrics
+
+DB_PATH = Path(
+    os.getenv("LIBRARY_DB_PATH", Path(__file__).resolve().parent.parent / "data" / "library.db")
+)
 
 _EXTS = {".mp3", ".m4a", ".opus", ".ogg", ".wav", ".flac", ".mp4"}
 
@@ -56,18 +63,122 @@ class LibraryTrack:
         return asdict(self)
 
 
-# Hash → absolute path, rebuilt by every scan.
+# Hash → absolute path, swapped atomically on every scan so concurrent
+# cover/stream requests never observe a cleared half-built index.
+_index_lock = threading.Lock()
 _index: dict[str, Path] = {}
 
-# Absolute path → (mtime, size, title, artist, album, duration_ms,
-# has_lyrics, has_cover). Survives across scans; an entry whose file changed
-# size or mtime is re-read, and one whose file is gone is dropped with it.
+# Absolute path → (mtime_ns, size, title, artist, album, duration_ms,
+# has_lyrics, has_cover). Backed by SQLite so cold restarts don't re-open
+# every file on disk.
+_tag_lock = threading.Lock()
 _tag_cache: dict[str, tuple] = {}
+_db_conn: sqlite3.Connection | None = None
+_db_loaded_roots: set[str] = set()
+
+# Small in-memory cover LRU cache keyed by (path_str, mtime_ns, size) -> (bytes, mime).
+_COVER_CACHE_MAX = 64
+_cover_cache_lock = threading.Lock()
+_cover_cache: collections.OrderedDict[tuple[str, int, int], tuple[bytes, str] | None] = (
+    collections.OrderedDict()
+)
+
+_LIB_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tracks_meta (
+    path        TEXT PRIMARY KEY,
+    root        TEXT NOT NULL,
+    mtime_ns    INTEGER NOT NULL,
+    size        INTEGER NOT NULL,
+    title       TEXT NOT NULL,
+    artist      TEXT NOT NULL,
+    album       TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    has_lyrics  INTEGER NOT NULL,
+    has_cover   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tracks_meta_root ON tracks_meta(root);
+"""
+
+
+def _get_db() -> sqlite3.Connection | None:
+    global _db_conn
+    if _db_conn is not None:
+        return _db_conn
+    try:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(DB_PATH, timeout=5, check_same_thread=False)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.executescript(_LIB_SCHEMA)
+        conn.commit()
+        _db_conn = conn
+        return conn
+    except sqlite3.Error:
+        return None
+
+
+def _hydrate_root_cache(root_key: str) -> None:
+    if root_key in _db_loaded_roots:
+        return
+    with _tag_lock:
+        if root_key in _db_loaded_roots:
+            return
+        _db_loaded_roots.add(root_key)
+        conn = _get_db()
+        if conn is None:
+            return
+        try:
+            rows = conn.execute(
+                "SELECT path, mtime_ns, size, title, artist, album, duration_ms, has_lyrics, has_cover "
+                "FROM tracks_meta WHERE root = ?",
+                (root_key,),
+            ).fetchall()
+            for row in rows:
+                path_str, mtime_ns, size, title, artist, album, dur, hl, hc = row
+                _tag_cache[path_str] = (mtime_ns, size, title, artist, album, dur, bool(hl), bool(hc))
+        except sqlite3.Error:
+            pass
+
+
+def _persist_tags(root_key: str, upserts: list[tuple], removed: list[str]) -> None:
+    if not upserts and not removed:
+        return
+    with _tag_lock:
+        conn = _get_db()
+        if conn is None:
+            return
+        try:
+            if upserts:
+                conn.executemany(
+                    """INSERT INTO tracks_meta
+                       (path, root, mtime_ns, size, title, artist, album, duration_ms, has_lyrics, has_cover)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(path) DO UPDATE SET
+                         root = excluded.root,
+                         mtime_ns = excluded.mtime_ns,
+                         size = excluded.size,
+                         title = excluded.title,
+                         artist = excluded.artist,
+                         album = excluded.album,
+                         duration_ms = excluded.duration_ms,
+                         has_lyrics = excluded.has_lyrics,
+                         has_cover = excluded.has_cover""",
+                    upserts,
+                )
+            if removed:
+                conn.executemany("DELETE FROM tracks_meta WHERE path = ?", [(p,) for p in removed])
+            conn.commit()
+        except sqlite3.Error:
+            pass
+
+
+def _file_id_resolved(resolved_root: Path, resolved_path: Path) -> str:
+    rel = resolved_path.relative_to(resolved_root).as_posix()
+    return hashlib.sha1(rel.encode("utf-8")).hexdigest()
 
 
 def _file_id(root: Path, path: Path) -> str:
-    rel = path.resolve().relative_to(root.resolve()).as_posix()
-    return hashlib.sha1(rel.encode("utf-8")).hexdigest()
+    return _file_id_resolved(root.resolve(), path.resolve())
 
 
 def _raw_text(tags, *keys: str) -> str:
@@ -133,7 +244,8 @@ def _has_cover(raw) -> bool:
 
 
 def _read_tags(path: Path) -> tuple[str, str, str, int, bool, bool]:
-    """Best-effort (title, artist, album, duration_ms, has_lyrics, has_cover).
+    """Best-effort (title, artist, album, duration_ms, has_lyrics, has_cover)
+    in a single MutagenFile open.
 
     Anything unreadable falls back to the filename — "Artist - Title" splits,
     anything else is a title with no artist — because a library that hides
@@ -145,29 +257,22 @@ def _read_tags(path: Path) -> tuple[str, str, str, int, bool, bool]:
     try:
         from mutagen import File as MutagenFile
 
-        # The easy interface covers the well-formed cases (mp3/m4a/opus
-        # with proper headers); the raw pass below catches the rest, like
-        # ID3 tags on a WAV, where easy refuses to look.
-        easy = MutagenFile(path, easy=True)
-        if easy is not None:
-
-            def first(key: str) -> str:
-                vals = easy.get(key) or []
-                return str(vals[0]) if vals else ""
-
-            title, artist, album = first("title"), first("artist"), first("album")
-            try:
-                duration_ms = int((easy.info.length or 0) * 1000)
-            except Exception:
-                pass
         raw = MutagenFile(path)
         if raw is not None:
+            info = getattr(raw, "info", None)
+            if info is not None:
+                try:
+                    duration_ms = int((getattr(info, "length", 0) or 0) * 1000)
+                except Exception:
+                    pass
             has_cover = _has_cover(raw)
             tags = getattr(raw, "tags", None)
             if tags is not None:
-                title = title or _raw_text(tags, "TIT2", "\xa9nam")
-                artist = artist or _raw_text(tags, "TPE1", "\xa9ART")
-                album = album or _raw_text(tags, "TALB", "\xa9alb")
+                # Covers ID3 (mp3/wav), MP4/M4A atoms, and Vorbis/FLAC/Opus comments
+                # in one pass without opening the file a second time with easy=True.
+                title = _raw_text(tags, "TIT2", "\xa9nam", "title", "TITLE")
+                artist = _raw_text(tags, "TPE1", "\xa9ART", "artist", "ARTIST")
+                album = _raw_text(tags, "TALB", "\xa9alb", "album", "ALBUM")
                 has_lyrics = bool(_lyric_frames(tags))
     except Exception:
         pass
@@ -186,25 +291,32 @@ def _read_tags(path: Path) -> tuple[str, str, str, int, bool, bool]:
     return title or "Unknown", artist, album, duration_ms, has_lyrics, has_cover
 
 
-def _cached_tags(path: Path, mtime: float, size: int) -> tuple[str, str, str, int, bool, bool]:
-    """`_read_tags`, skipped when the file has not changed since last scan."""
+def _cached_tags(
+    path: Path, mtime_ns: int, size: int
+) -> tuple[tuple[str, str, str, int, bool, bool], bool]:
+    """`_read_tags`, skipped when the file has not changed since last scan.
+    Returns (tags_tuple, was_dirty)."""
     key = str(path)
     hit = _tag_cache.get(key)
-    if hit is not None and hit[0] == mtime and hit[1] == size:
-        return hit[2:]
+    if hit is not None and hit[0] == mtime_ns and hit[1] == size:
+        return hit[2:], False
     fresh = _read_tags(path)
-    _tag_cache[key] = (mtime, size, *fresh)
-    return fresh
+    _tag_cache[key] = (mtime_ns, size, *fresh)
+    return fresh, True
 
 
 def scan(root: Path | None = None) -> list[LibraryTrack]:
     """Walk the downloads folder; newest files first, like a shelf of arrivals."""
     base = root or jobs.DOWNLOADS_DIR
     tracks: list[LibraryTrack] = []
-    _index.clear()
     if not base.exists():
+        with _index_lock:
+            _index.clear()
         _tag_cache.clear()
         return tracks
+    resolved_base = base.resolve()
+    root_key = str(resolved_base)
+    _hydrate_root_cache(root_key)
     try:
         # One stat() per file, kept — sorting by mtime needs it and so does
         # the cache check, and os.scandir hands it over without a second
@@ -220,20 +332,37 @@ def scan(root: Path | None = None) -> list[LibraryTrack]:
     except OSError:
         return tracks
     seen: set[str] = set()
+    new_index: dict[str, Path] = {}
+    upserts: list[tuple] = []
     for path, stat in files:
         try:
-            title, artist, album, duration_ms, has_lyrics, has_cover = _cached_tags(
-                path, stat.st_mtime, stat.st_size
-            )
+            resolved_path = path.resolve()
             # A symlink pointing outside the root raises here — skipped, not
             # served, which is exactly what the jail is for.
-            file_id = _file_id(base, path)
+            file_id = _file_id_resolved(resolved_base, resolved_path)
+            (title, artist, album, duration_ms, has_lyrics, has_cover), dirty = _cached_tags(
+                path, stat.st_mtime_ns, stat.st_size
+            )
         except (OSError, ValueError):
             continue
-        # `seen` holds cache keys, so it must use the same unresolved string
-        # `_cached_tags` keyed on — not the resolved path the index stores.
-        seen.add(str(path))
-        _index[file_id] = path.resolve()
+        key = str(path)
+        seen.add(key)
+        if dirty:
+            upserts.append(
+                (
+                    key,
+                    root_key,
+                    stat.st_mtime_ns,
+                    stat.st_size,
+                    title,
+                    artist,
+                    album,
+                    duration_ms,
+                    int(has_lyrics),
+                    int(has_cover),
+                )
+            )
+        new_index[file_id] = resolved_path
         tracks.append(
             LibraryTrack(
                 id=file_id,
@@ -247,11 +376,20 @@ def scan(root: Path | None = None) -> list[LibraryTrack]:
                 has_cover=has_cover,
             )
         )
+    # Swap the index atomically so concurrent cover/stream requests never see
+    # an empty map during a rescan.
+    with _index_lock:
+        _index.clear()
+        _index.update(new_index)
     # Drop cache entries for files that are gone, so a long-running app that
     # downloads and deletes for weeks doesn't grow a dictionary forever.
+    removed: list[str] = []
     if len(_tag_cache) > len(seen):
-        for key in [k for k in _tag_cache if k not in seen]:
+        prefix = str(base)
+        for key in [k for k in _tag_cache if k not in seen and (k.startswith(prefix) or k.startswith(root_key))]:
             _tag_cache.pop(key, None)
+            removed.append(key)
+    _persist_tags(root_key, upserts, removed)
     return tracks
 
 
@@ -278,10 +416,12 @@ def resolve(file_id: str, root: Path | None = None) -> Path | None:
     """Absolute path for an id, or None. Re-scans once so a file added since
     the last listing still plays; refuses anything outside the root."""
     base = (root or jobs.DOWNLOADS_DIR).resolve()
-    path = _index.get(file_id)
+    with _index_lock:
+        path = _index.get(file_id)
     if path is None:
         scan(root)
-        path = _index.get(file_id)
+        with _index_lock:
+            path = _index.get(file_id)
     if path is None or not path.is_file():
         return None
     try:
@@ -319,48 +459,75 @@ def _sniff(data: bytes) -> str:
 def cover(file_id: str, root: Path | None = None) -> tuple[bytes, str] | None:
     """Embedded art for one track as (bytes, mime), or None.
 
-    Decoded on demand rather than cached in memory: art is a few hundred KB
-    per track, the endpoint hands the browser an ETag, and a cached <img>
-    never asks twice.
+    Cached in a small bounded LRU keyed on (path, mtime_ns, size) so scrolling
+    a library or switching tabs doesn't re-parse mutagen tags repeatedly.
     """
     path = resolve(file_id, root)
     if path is None:
         return None
+    cache_key: tuple[str, int, int] | None = None
+    try:
+        st = path.stat()
+        cache_key = (str(path), st.st_mtime_ns, st.st_size)
+        with _cover_cache_lock:
+            if cache_key in _cover_cache:
+                _cover_cache.move_to_end(cache_key)
+                return _cover_cache[cache_key]
+    except OSError:
+        pass
+
+    result: tuple[bytes, str] | None = None
     try:
         from mutagen import File as MutagenFile
 
         raw = MutagenFile(path)
-        if raw is None:
-            return None
-        pictures = getattr(raw, "pictures", None)
-        if pictures:
-            data = bytes(pictures[0].data)
-            return (data, _sniff(data)) if data else None
-        tags = getattr(raw, "tags", None)
-        if tags is None:
-            return None
-        for key in list(tags.keys()):
-            if str(key).startswith("APIC"):
-                frame = tags.get(key)
-                frame = frame[0] if isinstance(frame, list) else frame
-                data = bytes(getattr(frame, "data", b"") or b"")
+        if raw is not None:
+            pictures = getattr(raw, "pictures", None)
+            if pictures:
+                data = bytes(pictures[0].data)
                 if data:
-                    return data, _sniff(data)
-        covr = tags.get("covr") if "covr" in tags else None
-        if covr:
-            data = bytes(covr[0])
-            return (data, _sniff(data)) if data else None
-        block = tags.get("metadata_block_picture") if "metadata_block_picture" in tags else None
-        if block:
-            import base64
+                    result = (data, _sniff(data))
+            if result is None:
+                tags = getattr(raw, "tags", None)
+                if tags is not None:
+                    for key in list(tags.keys()):
+                        if str(key).startswith("APIC"):
+                            frame = tags.get(key)
+                            frame = frame[0] if isinstance(frame, list) else frame
+                            data = bytes(getattr(frame, "data", b"") or b"")
+                            if data:
+                                result = (data, _sniff(data))
+                                break
+                    if result is None:
+                        covr = tags.get("covr") if "covr" in tags else None
+                        if covr:
+                            data = bytes(covr[0])
+                            if data:
+                                result = (data, _sniff(data))
+                    if result is None:
+                        block = (
+                            tags.get("metadata_block_picture")
+                            if "metadata_block_picture" in tags
+                            else None
+                        )
+                        if block:
+                            import base64
 
-            from mutagen.flac import Picture
+                            from mutagen.flac import Picture
 
-            data = bytes(Picture(base64.b64decode(block[0])).data)
-            return (data, _sniff(data)) if data else None
+                            data = bytes(Picture(base64.b64decode(block[0])).data)
+                            if data:
+                                result = (data, _sniff(data))
     except Exception:
-        return None
-    return None
+        result = None
+
+    if cache_key is not None:
+        with _cover_cache_lock:
+            _cover_cache[cache_key] = result
+            _cover_cache.move_to_end(cache_key)
+            while len(_cover_cache) > _COVER_CACHE_MAX:
+                _cover_cache.popitem(last=False)
+    return result
 
 
 # A line that opens with [mm:ss] — the difference between a karaoke roll and

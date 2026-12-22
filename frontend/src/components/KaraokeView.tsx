@@ -17,7 +17,7 @@ import { apiError, getLibraryLyrics, getLyrics, type Lyrics, type Track } from '
 import { isMacOS } from '../lib/desktop'
 import { faNumerals, useMessages } from '../lib/i18n'
 import type { Messages } from '../lib/locales/en'
-import { useAudioClock, usePlayer, usePlayerTime, type QueueItem } from '../lib/player'
+import { useActiveLyricIndex, usePlayer, usePlayerTime, type QueueItem } from '../lib/player'
 
 export interface LyricLine {
   t: number
@@ -72,21 +72,12 @@ export function parseLRC(synced: string): LyricLine[] {
  *  Auto-scroll steps aside for a few seconds after a manual scroll —
  *  fighting someone reading ahead is the classic way these get annoying. */
 function LyricRoll({ lines, onSeek }: { lines: LyricLine[]; onSeek: (t: number) => void }) {
-  // Per frame, not per `timeupdate`: a quarter-second late is late enough to
-  // see against the beat. Only this component pays for it.
-  const time = useAudioClock()
+  const lineTimes = useMemo(() => lines.map((l) => l.t), [lines])
+  // Updates React state ONLY when the active line index changes (~0.3/s),
+  // and stops the rAF loop completely while paused.
+  const active = useActiveLyricIndex(lineTimes)
   const listRef = useRef<HTMLDivElement | null>(null)
   const manualUntil = useRef(0)
-
-  // The line still singing: the latest one whose timestamp has passed.
-  const active = useMemo(() => {
-    let at = -1
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].t <= time + 0.15) at = i
-      else break
-    }
-    return at
-  }, [lines, time])
 
   useEffect(() => {
     if (Date.now() < manualUntil.current) return
@@ -102,7 +93,7 @@ function LyricRoll({ lines, onSeek }: { lines: LyricLine[]; onSeek: (t: number) 
       onTouchMove={() => (manualUntil.current = Date.now() + 4000)}
       className="min-h-0 flex-1 overflow-y-auto px-6 py-8"
     >
-      <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center gap-1 py-[28vh]">
+      <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center gap-2 py-[28vh]">
         {lines.map((line, i) => {
           const isActive = i === active
           const isPast = i < active
@@ -122,13 +113,13 @@ function LyricRoll({ lines, onSeek }: { lines: LyricLine[]; onSeek: (t: number) 
                 onSeek(line.t)
               }}
               className={clsx(
-                'w-full rounded-2xl px-4 py-2 text-center font-display leading-relaxed transition-all duration-300 hover:bg-fg/[0.04]',
+                'w-full origin-center rounded-2xl px-4 py-2.5 text-center font-display text-[22px] sm:text-2xl leading-relaxed transition-[transform,opacity,color] duration-300 ease-out will-change-transform hover:bg-fg/[0.04]',
                 faNumerals(line.text),
                 isActive
-                  ? 'scale-[1.04] text-[26px] font-bold text-lime-flash [text-shadow:0_0_28px_color-mix(in_oklab,var(--color-lime-flash)_35%,transparent)]'
+                  ? 'scale-[1.06] font-bold text-lime-flash opacity-100 [text-shadow:0_0_28px_color-mix(in_oklab,var(--color-lime-flash)_35%,transparent)]'
                   : isPast
-                    ? 'text-lg font-medium text-ink-500'
-                    : 'text-xl font-semibold text-ink-300/70',
+                    ? 'scale-95 font-medium text-ink-400 opacity-45'
+                    : 'scale-100 font-semibold text-ink-200 opacity-75',
               )}
             >
               {line.text}
@@ -148,7 +139,7 @@ function LyricRoll({ lines, onSeek }: { lines: LyricLine[]; onSeek: (t: number) 
  */
 export function KaraokeView({ onClose }: { onClose: () => void }) {
   const m = useMessages()
-  const { current, playing, toggle, next, prev, seekTo, seekBy } = usePlayer()
+  const { current, playing, toggle, next, prev, seekTo } = usePlayer()
   const retrying = useRef(false)
 
   const lyricTrack: Track | null = useMemo(() => {
@@ -172,8 +163,12 @@ export function KaraokeView({ onClose }: { onClose: () => void }) {
     queryFn: async (): Promise<Lyrics> => {
       const force = retrying.current
       retrying.current = false
-      // A streamed song has no file to read; it goes straight to the network.
-      const onDisk = force || current!.online ? null : await getLibraryLyrics(current!.id)
+      // A streamed song has no file to read, and a library file without
+      // embedded lyrics or an .lrc sidecar would only 404 — go straight online.
+      const onDisk =
+        force || current!.online || current!.hasLyrics === false
+          ? null
+          : await getLibraryLyrics(current!.id)
       // Timings are what make this karaoke rather than a page of text, so
       // the ranking is synced-anywhere first, not on-disk first. A file
       // carrying a synced .lrc wins outright and needs no network; a file
@@ -199,39 +194,24 @@ export function KaraokeView({ onClose }: { onClose: () => void }) {
     return refetch()
   }, [refetch])
 
-  // Full-screen with a transport at the bottom and no keys is the shape of a
-  // view you have to reach for the mouse inside. Arrows scrub, space plays.
+  // Escape closes KaraokeView; Space and ArrowLeft/Right are already owned by
+  // PlayerBar (mounted underneath), so registering them here too caused every
+  // Space press to double-toggle playback and arrows to seek ±10s.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
       const target = e.target as HTMLElement | null
-      // A range input owns its own arrow keys, and so does anything being
-      // typed into — never steal from those.
       if (
         target?.isContentEditable ||
         ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')
       )
         return
-      switch (e.key) {
-        case 'Escape':
-          onClose()
-          return
-        case ' ':
-          e.preventDefault() // otherwise the page scrolls under the words
-          toggle()
-          return
-        case 'ArrowLeft':
-          e.preventDefault()
-          seekBy(-5)
-          return
-        case 'ArrowRight':
-          e.preventDefault()
-          seekBy(5)
-          return
-      }
+      e.stopPropagation()
+      onClose()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, toggle, seekBy])
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [onClose])
 
   const lines = useMemo(() => (data?.synced ? parseLRC(data.synced) : []), [data])
 

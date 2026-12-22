@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { QUALITIES, qualityLabel } from '../lib/api'
-import { useDownloads } from '../lib/downloads'
+import { useDownloadSettings } from '../lib/downloads'
 import { useMessages } from '../lib/i18n'
 
 /** Segmented picker for the audio Unstream asks ffmpeg for: an mp3 bitrate,
@@ -14,7 +14,7 @@ import { useMessages } from '../lib/i18n'
  *  in the header that is never this.
  */
 export function QualityPicker({ className }: { className?: string }) {
-  const { quality, setQuality } = useDownloads()
+  const { quality, setQuality } = useDownloadSettings()
   const m = useMessages()
 
   return (

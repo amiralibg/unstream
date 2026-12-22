@@ -19,6 +19,7 @@ lyrics is unlikely to gain them within the hour, and there is no point paying
 a third party twice for the same nothing.
 """
 
+import collections
 import json
 import os
 import re
@@ -30,6 +31,10 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
+
+from . import net
+
+_DEFAULT_URLOPEN = urlopen
 
 LRCLIB_API = "https://lrclib.net/api"
 USER_AGENT = "Unstream/0.0.1 (self-hosted music downloader)"
@@ -343,6 +348,16 @@ def reset_breakers() -> None:
 
 _lock = threading.Lock()
 _schema_ready = False
+_conn: sqlite3.Connection | None = None
+_conn_path: Path | None = None
+
+# Hot in-memory LRU cache mirroring SQLite rows: key -> (state, Lyrics | None, fetched_at)
+_MEM_CACHE_MAX = 512
+_mem_cache: collections.OrderedDict[str, tuple[int, Lyrics | None, float]] = collections.OrderedDict()
+
+# In-flight singleflight map so concurrent requests for the same track share one lookup.
+_inflight_lock = threading.Lock()
+_inflight: dict[str, threading.Event] = {}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS lyrics (
@@ -357,23 +372,39 @@ CREATE TABLE IF NOT EXISTS lyrics (
 
 
 def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, timeout=10)
+    global _conn, _conn_path, _schema_ready
+    if _conn is not None and _conn_path == DB_PATH:
+        return _conn
+    if _conn is not None:
+        try:
+            _conn.close()
+        except sqlite3.Error:
+            pass
+        _conn = None
+        _schema_ready = False
+    _mem_cache.clear()
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=10, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA temp_store=MEMORY")
+    conn.executescript(_SCHEMA)
+    conn.commit()
+    _conn = conn
+    _conn_path = DB_PATH
+    _schema_ready = True
     return conn
 
 
 def _ensure_schema() -> None:
     global _schema_ready
-    if _schema_ready:
+    if _schema_ready and _conn is not None and _conn_path == DB_PATH:
         return
     with _lock:
-        if _schema_ready:
+        if _schema_ready and _conn is not None and _conn_path == DB_PATH:
             return
         try:
-            DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-            with _connect() as conn:
-                conn.executescript(_SCHEMA)
-            _schema_ready = True
+            _connect()
         except sqlite3.Error:
             pass  # an unwritable volume costs us the cache, not the service
 
@@ -396,21 +427,10 @@ _FOUND, _ABSENT, _UNREACHABLE = 1, 0, -1
 UNAVAILABLE_TTL_MINUTES = 15
 
 
-def _read(key: str):
-    try:
-        with _connect() as conn:
-            row = conn.execute(
-                "SELECT plain, synced, source, found, fetched_at FROM lyrics WHERE key = ?",
-                (key,),
-            ).fetchone()
-    except sqlite3.Error:
-        return _NOT_CACHED
-    if row is None:
-        return _NOT_CACHED
-    plain, synced, source, state, fetched_at = row
+def _eval_cached(state: int, found: Lyrics | None, fetched_at: float):
     age = time.time() - fetched_at
     if state == _FOUND:
-        return Lyrics(plain=plain, synced=synced, source=source)
+        return found
     if state == _UNREACHABLE:
         return _UNAVAILABLE if age < UNAVAILABLE_TTL_MINUTES * 60 else _NOT_CACHED
     if age < MISS_TTL_HOURS * 3600:
@@ -418,11 +438,43 @@ def _read(key: str):
     return _NOT_CACHED
 
 
+def _mem_put(key: str, state: int, found: Lyrics | None, fetched_at: float) -> None:
+    _mem_cache[key] = (state, found, fetched_at)
+    _mem_cache.move_to_end(key)
+    while len(_mem_cache) > _MEM_CACHE_MAX:
+        _mem_cache.popitem(last=False)
+
+
+def _read(key: str):
+    with _lock:
+        if _conn_path == DB_PATH:
+            hit = _mem_cache.get(key)
+            if hit is not None:
+                _mem_cache.move_to_end(key)
+                return _eval_cached(*hit)
+        try:
+            conn = _connect()
+            row = conn.execute(
+                "SELECT plain, synced, source, found, fetched_at FROM lyrics WHERE key = ?",
+                (key,),
+            ).fetchone()
+        except sqlite3.Error:
+            return _NOT_CACHED
+        if row is None:
+            return _NOT_CACHED
+        plain, synced, source, state, fetched_at = row
+        found = Lyrics(plain=plain, synced=synced, source=source) if state == _FOUND else None
+        _mem_put(key, state, found, float(fetched_at))
+        return _eval_cached(state, found, float(fetched_at))
+
+
 def _write(key: str, found: Lyrics | None, state: int | None = None) -> None:
     if state is None:
         state = _FOUND if found else _ABSENT
+    now = int(time.time())
     try:
-        with _lock, _connect() as conn:
+        with _lock:
+            conn = _connect()
             conn.execute(
                 """INSERT INTO lyrics (key, plain, synced, source, found, fetched_at)
                    VALUES (?, ?, ?, ?, ?, ?)
@@ -438,9 +490,11 @@ def _write(key: str, found: Lyrics | None, state: int | None = None) -> None:
                     found.synced if found else "",
                     found.source if found else "",
                     state,
-                    int(time.time()),
+                    now,
                 ),
             )
+            conn.commit()
+            _mem_put(key, state, found if state == _FOUND else None, float(now))
     except sqlite3.Error:
         pass  # same deal: a cache that cannot write must not break anything
 
@@ -449,16 +503,20 @@ def _write(key: str, found: Lyrics | None, state: int | None = None) -> None:
 # fetching
 
 
+def _http_get(url: str, headers: dict[str, str]) -> bytes:
+    if urlopen is not _DEFAULT_URLOPEN:
+        with urlopen(Request(url, headers=headers), timeout=REQUEST_TIMEOUT) as resp:
+            return resp.read()
+    return net.fetch_bytes(url, headers=headers, timeout=REQUEST_TIMEOUT)
+
+
 def _get_json(path: str, params: dict, user_agent: str = USER_AGENT) -> object:
     """GET a JSON endpoint. None when the honest answer is "no lyrics";
     raises LyricsUnavailable for anything that might work on a retry."""
-    request = Request(
-        f"{path}?{urlencode(params)}" if params else path,
-        headers={"User-Agent": user_agent, "Accept": "application/json"},
-    )
+    url = f"{path}?{urlencode(params)}" if params else path
     try:
-        with urlopen(request, timeout=REQUEST_TIMEOUT) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        raw = _http_get(url, {"User-Agent": user_agent, "Accept": "application/json"})
+        return json.loads(raw.decode("utf-8"))
     except HTTPError as exc:
         if exc.code == 404:
             return None  # a real miss — LRCLIB knows this song, just no lyrics
@@ -562,15 +620,18 @@ def _find_lyrics_data(node) -> dict | None:
     return None
 
 
+_PRELOADED_STATE_RE = re.compile(
+    r"window\.__PRELOADED_STATE__ = JSON\.parse\('((?:\\.|[^'\\])*)'\)"
+)
+
+
 def _genius_lyrics_from_page(path: str) -> str | None:
     """Pull the lyric text out of a Genius song page. None = no lyrics there."""
-    request = Request(
-        GENIUS_PAGE + path,
-        headers={"User-Agent": GENIUS_USER_AGENT, "Accept": "text/html"},
-    )
     try:
-        with urlopen(request, timeout=REQUEST_TIMEOUT) as resp:
-            html = resp.read().decode("utf-8", "replace")
+        html = _http_get(
+            GENIUS_PAGE + path,
+            {"User-Agent": GENIUS_USER_AGENT, "Accept": "text/html"},
+        ).decode("utf-8", "replace")
     except HTTPError as exc:
         raise LyricsUnavailable(f"genius page answered {exc.code}") from exc
     except OSError as exc:
@@ -578,29 +639,13 @@ def _genius_lyrics_from_page(path: str) -> str | None:
 
     # The lyrics ride along in `window.__PRELOADED_STATE__ = JSON.parse('...')`
     # — a JS string literal whose content is the state JSON.
-    match = re.search(r"window\.__PRELOADED_STATE__ = JSON\.parse\('", html)
+    match = _PRELOADED_STATE_RE.search(html)
     if not match:
         return None
-    end = match.end()
-    raw: list[str] = []
-    i = end
-    while i < len(html):
-        char = html[i]
-        if char == "\\":
-            if i + 1 >= len(html):
-                break  # a dangling backslash; treat the rest as literal
-            raw.append(char)
-            raw.append(html[i + 1])
-            i += 2
-            continue
-        if char == "'":
-            break
-        raw.append(char)
-        i += 1
     try:
         # Decode the JS string literal (JS uses \' where JSON would not), then
         # parse the JSON it contained.
-        state = json.loads('"' + "".join(raw).replace("\\'", "'") + '"')
+        state = json.loads('"' + match.group(1).replace("\\'", "'") + '"')
         state = json.loads(state)
     except (ValueError, TypeError):
         return None
@@ -762,18 +807,43 @@ def fetch(
     """
     _ensure_schema()
     key = _normalize(artist, title)
-    cached = _read(key)
-    if cached is _UNAVAILABLE:
-        if not force:
-            raise LyricsUnavailable("sources were unreachable a moment ago")
-        cached = _NOT_CACHED
-        reset_breakers()  # the person asking is also asking us to re-test
-    if cached is not _NOT_CACHED:
-        return cached
-    try:
-        found = _fetch_remote(artist, title, album, duration_s)
-    except LyricsUnavailable:
-        _write(key, None, state=_UNREACHABLE)
-        raise
-    _write(key, found)
-    return found
+    while True:
+        cached = _read(key)
+        if cached is _UNAVAILABLE:
+            if not force:
+                raise LyricsUnavailable("sources were unreachable a moment ago")
+            cached = _NOT_CACHED
+            reset_breakers()  # the person asking is also asking us to re-test
+        if cached is not _NOT_CACHED:
+            return cached
+
+        # Singleflight: if another thread is already fetching this exact track,
+        # wait for it to populate the cache instead of issuing a duplicate call.
+        with _inflight_lock:
+            existing = _inflight.get(key)
+            if existing is None:
+                event = threading.Event()
+                _inflight[key] = event
+                owner = True
+            else:
+                event = existing
+                owner = False
+
+        if not owner:
+            event.wait(timeout=REQUEST_TIMEOUT * 3)
+            # Re-read the cache populated by the winning thread.
+            force = False
+            continue
+
+        try:
+            try:
+                found = _fetch_remote(artist, title, album, duration_s)
+            except LyricsUnavailable:
+                _write(key, None, state=_UNREACHABLE)
+                raise
+            _write(key, found)
+            return found
+        finally:
+            with _inflight_lock:
+                _inflight.pop(key, None)
+            event.set()

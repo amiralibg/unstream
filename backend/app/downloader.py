@@ -18,24 +18,29 @@ the track.
 """
 
 import base64
+import collections
 import re
 import shutil
 import subprocess
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
-from urllib.request import urlopen
 
-from mutagen import File as MutagenFile
-from mutagen.flac import Picture
-from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TPE2, TRCK, USLT
-from mutagen.mp4 import MP4, MP4Cover
-from yt_dlp import YoutubeDL
-from yt_dlp.utils import DownloadCancelled
-
-from . import analytics, lyrics, ytdlp
+from . import analytics, lyrics, net, ytdlp
 from .models import Track
 from .ytdlp import base_opts, bot_check_message
+
+# Background pool for overlapping lyrics + cover fetching with audio downloads
+# so slow metadata/lyrics calls never stall the scarce download workers.
+_meta_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="meta-prefetch")
+
+# Cache album cover bytes across tracks sharing the same cover_url.
+_COVER_CACHE_MAX = 128
+_COVER_CACHE_TTL = 900.0
+_cover_lock = threading.Lock()
+_cover_cache: collections.OrderedDict[str, tuple[float, bytes | None]] = collections.OrderedDict()
 
 # A candidate must be within this many seconds of the catalog duration.
 MAX_DURATION_DRIFT = 20
@@ -149,7 +154,10 @@ def search_source(
     a retry then picks the next-best candidate instead of hitting the same
     broken upload again. `prefix` selects the site: ytsearchN / scsearchN.
     """
+    from yt_dlp import YoutubeDL
+
     opts = base_opts(
+        include_cookies=False,  # flat search never needs browser cookie decryption
         extract_flat=True,  # metadata only, don't resolve each video
         noplaylist=True,
         retries=3,
@@ -246,6 +254,9 @@ def download_audio(
     uninterruptible until the whole file is down.
     """
 
+    from yt_dlp import YoutubeDL
+    from yt_dlp.utils import DownloadCancelled
+
     def hook(status: dict) -> None:
         # yt-dlp's own signal for "stop, this was called off" — anything else
         # raised here is reported as a download failure and retried.
@@ -256,12 +267,15 @@ def download_audio(
             if total:
                 on_progress(status.get("downloaded_bytes", 0) / total)
 
+    is_soundcloud = "soundcloud.com" in url
     opts = base_opts(
+        include_cookies=not is_soundcloud,
         format="bestaudio/best",
         outtmpl=str(dest) + ".%(ext)s",
         noplaylist=True,
         retries=5,
         fragment_retries=5,
+        concurrent_fragment_downloads=4,
         socket_timeout=15,
         nopart=False,
         overwrites=True,
@@ -303,16 +317,30 @@ def download_audio(
 
 
 def _cover_bytes(track: Track) -> bytes | None:
-    if not track.cover_url:
+    url = track.cover_url
+    if not url:
         return None
+    now = time.monotonic()
+    with _cover_lock:
+        hit = _cover_cache.get(url)
+        if hit is not None and (now - hit[0]) < _COVER_CACHE_TTL:
+            _cover_cache.move_to_end(url)
+            return hit[1]
     try:
-        with urlopen(track.cover_url, timeout=10) as resp:
-            return resp.read()
+        data = net.fetch_bytes(url, timeout=10)
     except OSError:
-        return None  # cover art is nice-to-have
+        data = None  # cover art is nice-to-have
+    with _cover_lock:
+        _cover_cache[url] = (time.monotonic(), data)
+        _cover_cache.move_to_end(url)
+        while len(_cover_cache) > _COVER_CACHE_MAX:
+            _cover_cache.popitem(last=False)
+    return data
 
 
 def _tag_mp3(path: Path, track: Track, cover: bytes | None, lyrics_text: str | None) -> None:
+    from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TPE2, TRCK, USLT
+
     tags = ID3()
     tags.add(TIT2(encoding=3, text=track.title))
     tags.add(TPE1(encoding=3, text=", ".join(track.artists)))
@@ -348,6 +376,8 @@ def _tag_mp3(path: Path, track: Track, cover: bytes | None, lyrics_text: str | N
 
 def _tag_mp4(path: Path, track: Track, cover: bytes | None, lyrics_text: str | None) -> None:
     """iTunes-style atoms, for the m4a an "original" download usually is."""
+    from mutagen.mp4 import MP4, MP4Cover
+
     audio = MP4(path)
     if audio.tags is None:
         audio.add_tags()
@@ -369,6 +399,9 @@ def _tag_mp4(path: Path, track: Track, cover: bytes | None, lyrics_text: str | N
 
 def _tag_ogg(path: Path, track: Track, cover: bytes | None, lyrics_text: str | None) -> None:
     """Vorbis comments — mutagen picks Opus vs Vorbis from the file itself."""
+    from mutagen import File as MutagenFile
+    from mutagen.flac import Picture
+
     audio = MutagenFile(path)
     if audio is None:
         return
@@ -404,7 +437,14 @@ _TAGGERS = {
 }
 
 
-def embed_tags(path: Path, track: Track, lyrics_text: str | None = None) -> None:
+def embed_tags(
+    path: Path,
+    track: Track,
+    lyrics_text: str | None = None,
+    *,
+    cover: bytes | None = None,
+    _cover_fetched: bool = False,
+) -> None:
     """Write catalog metadata + art (+ lyrics) in whatever format the file speaks.
 
     A container with no tag support (raw aac, wav) is left alone — the
@@ -412,7 +452,8 @@ def embed_tags(path: Path, track: Track, lyrics_text: str | None = None) -> None
     """
     tagger = _TAGGERS.get(path.suffix.lower())
     if tagger:
-        tagger(path, track, _cover_bytes(track), lyrics_text)
+        art = cover if _cover_fetched else _cover_bytes(track)
+        tagger(path, track, art, lyrics_text)
 
 
 def _write_lrc(audio: Path, synced: str) -> None:
@@ -499,11 +540,26 @@ def download_track(
 
     failed_urls: set[str] = set()
     last_error: Exception | None = None
+    last_url: str | None = None
     bot_checked = False
-    for attempt in range(attempts):
-        if attempt:
+
+    # Prefetch cover art & lyrics concurrently with search + audio download so
+    # slow metadata/lyrics lookups finish while bytes are transferring instead
+    # of stalling the download worker afterwards.
+    cover_future: Future[bytes | None] | None = (
+        _meta_pool.submit(_cover_bytes, track) if track.cover_url else None
+    )
+    lyrics_future: Future[lyrics.Lyrics | None] | None = (
+        _meta_pool.submit(_find_lyrics, track) if embed_lyrics else None
+    )
+
+    attempt = 0
+    skip_sleep = False
+    while attempt < attempts:
+        if attempt and not skip_sleep:
             on_progress("retrying", 0.0)
             time.sleep(2 * attempt)
+        skip_sleep = False
         url = None
         try:
             # Inside the try, so a cancellation between attempts leaves through
@@ -520,8 +576,9 @@ def download_track(
 
             if on_source:
                 on_source(url, attempt + 1)
-            # keep .part on retry so yt-dlp can resume; full clean only on first attempt or cancel
-            _clean_partials(dest, keep_part=attempt > 0)
+            # Only preserve .part files when retrying the exact same URL.
+            _clean_partials(dest, keep_part=attempt > 0 and url == last_url)
+            last_url = url
             on_progress("downloading", 0.0)
             audio = download_audio(
                 url,
@@ -532,8 +589,15 @@ def download_track(
             )
 
             on_progress("tagging", 1.0)
-            found = _find_lyrics(track) if embed_lyrics else None
-            embed_tags(audio, track, found.plain if found else None)
+            found = lyrics_future.result() if lyrics_future is not None else None
+            cover = cover_future.result() if cover_future is not None else None
+            embed_tags(
+                audio,
+                track,
+                found.plain if found else None,
+                cover=cover,
+                _cover_fetched=True,
+            )
             if found and found.synced:
                 _write_lrc(audio, found.synced)
             return audio
@@ -547,8 +611,18 @@ def download_track(
             last_error = exc
             if _BOT_CHECK_RE.search(str(exc)):
                 bot_checked = True
+                # YouTube bot-checks are IP/session-level: skip remaining
+                # YouTube attempts and jump straight to the SoundCloud fallback
+                # without wasting retry backoff seconds.
+                if attempt < attempts - 1:
+                    attempt = attempts - 1
+                    skip_sleep = True
+                    if url:
+                        failed_urls.add(url)
+                    continue
             if url:
                 failed_urls.add(url)
+        attempt += 1
     # The last attempt searches SoundCloud, so `last_error` is whatever that
     # unrelated upload happened to say — "This video is DRM protected", most
     # often. Reporting it verbatim hides the one cause an operator can act on.

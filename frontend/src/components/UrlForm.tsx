@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { LoaderCircle, Search, X } from 'lucide-react'
+import { ClipboardPaste, LoaderCircle, Search, X } from 'lucide-react'
 import clsx from 'clsx'
 import { isCatalogUrl } from '../lib/api'
 import { useDirectional, useLocale, useMessages } from '../lib/i18n'
@@ -51,6 +51,24 @@ export function UrlForm({
     return () => clearTimeout(timer)
   }, [focusPulse])
 
+  const canReadClipboard =
+    typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function'
+
+  const handlePasteClick = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim()
+      if (!text) return
+      setInput(text)
+      if (isCatalogUrl(text) && !loading) {
+        onSubmit(text)
+      } else {
+        inputEl.current?.focus()
+      }
+    } catch {
+      inputEl.current?.focus()
+    }
+  }
+
   return (
     <form
       className={clsx(
@@ -99,6 +117,31 @@ export function UrlForm({
           dir === 'rtl' ? 'text-right placeholder-shown:[direction:rtl]' : 'text-left',
         )}
       />
+      {!loading && input.length > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            setInput('')
+            inputEl.current?.focus()
+          }}
+          title={m.form.clear}
+          aria-label={m.form.clear}
+          className="tap-target grid size-8 shrink-0 place-items-center rounded-ctl text-ink-400 transition hover:bg-ink-800 hover:text-ink-100 active:scale-90"
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+      {!loading && input.length === 0 && canReadClipboard && (
+        <button
+          type="button"
+          onClick={() => void handlePasteClick()}
+          title={m.form.paste}
+          aria-label={m.form.paste}
+          className="tap-target grid size-8 shrink-0 place-items-center rounded-ctl border border-ink-800 bg-ink-800/60 text-ink-400 transition hover:border-lime-flash/40 hover:text-lime-flash active:scale-90"
+        >
+          <ClipboardPaste className="size-3.5" />
+        </button>
+      )}
       {/* While a request is in flight the button's footprint becomes a status
           pill with its own ✕. The pill is not the button: a search fans out to
           four providers and can sit there for twenty seconds, so stopping it

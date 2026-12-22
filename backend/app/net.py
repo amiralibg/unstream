@@ -1,19 +1,23 @@
-"""Outbound networking every provider shares: certificates, the proxy, and a
-connection check the desktop settings page can run.
+"""Outbound networking every provider shares: certificates, pooled HTTP with
+keep-alive + gzip, proxy routing, and a connection check the desktop settings
+page can run.
 
-Every metadata provider in this package calls plain `urlopen`, and yt-dlp
-opens its own connections. Both are routed from here, so "use my VPN's
-proxy" is one setting instead of a flag threaded through each module.
+Every metadata provider in this package goes through `fetch_bytes()` (or plain
+`urlopen`), and yt-dlp opens its own connections. Both are routed from here, so
+"use my VPN's proxy" is one setting instead of a flag threaded through each
+module.
 
 Three modes, configured by UNSTREAM_PROXY at start and by /api/desktop/config
 at runtime:
 
-  system  follow the OS proxy settings, re-read on every request (default)
+  system  follow the OS proxy settings, checked live (default)
   off     connect directly, ignoring any system proxy
   <url>   http://host:port or socks5://host:port, for everything
 """
 
+import collections
 import functools
+import gzip
 import http.client
 import os
 import shutil
@@ -22,16 +26,21 @@ import ssl
 import threading
 import time
 import urllib.request
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 SYSTEM = "system"
 OFF = "off"
 
+_ca_ready = False
+_ca_lock = threading.Lock()
+_ssl_ctx: ssl.SSLContext | None = None
+
 
 def _ensure_ca_bundle() -> None:
-    """Hand OpenSSL a CA bundle it can actually find.
+    """Hand OpenSSL a CA bundle it can actually find (initialized lazily).
 
     The frozen desktop sidecar carries an OpenSSL whose default certificate
     path was baked in on the build machine. For the Intel macOS build that is
@@ -41,16 +50,31 @@ def _ensure_ca_bundle() -> None:
     only when unset, so an operator's own SSL_CERT_FILE still wins; OpenSSL
     keeps loading the system store alongside it on Windows and Linux.
     """
-    if os.environ.get("SSL_CERT_FILE"):
+    global _ca_ready
+    if _ca_ready:
         return
-    try:
-        import certifi
-    except ImportError:
-        return
-    os.environ["SSL_CERT_FILE"] = certifi.where()
+    with _ca_lock:
+        if _ca_ready:
+            return
+        if not os.environ.get("SSL_CERT_FILE"):
+            try:
+                import certifi
+
+                os.environ["SSL_CERT_FILE"] = certifi.where()
+            except ImportError:
+                pass
+        _ca_ready = True
 
 
-_ensure_ca_bundle()
+def _get_ssl_context() -> ssl.SSLContext:
+    global _ssl_ctx
+    if _ssl_ctx is not None:
+        return _ssl_ctx
+    _ensure_ca_bundle()
+    with _ca_lock:
+        if _ssl_ctx is None:
+            _ssl_ctx = ssl.create_default_context()
+        return _ssl_ctx
 
 
 def normalize(value: str) -> str:
@@ -87,14 +111,18 @@ def normalize(value: str) -> str:
 
 _lock = threading.Lock()
 _setting = SYSTEM
+_proxy_gen = 0
 
 
 def configure(value: str) -> str:
     """Switch the proxy for every request from now on. Returns the setting."""
-    global _setting
+    global _setting, _proxy_gen
     cleaned = normalize(value)
     with _lock:
-        _setting = cleaned
+        if _setting != cleaned:
+            _setting = cleaned
+            _proxy_gen += 1
+            _clear_pool()
     return cleaned
 
 
@@ -108,15 +136,39 @@ except ValueError:
     pass  # a malformed saved value must not keep the sidecar from starting
 
 
-def _system_proxy_for(url: str) -> str | None:
-    """What the OS proxy settings say to use for `url`, read fresh.
+# Cache OS-level proxy discovery (_scproxy on macOS / registry on Windows) for
+# a short window so bursts of 11+ parallel search requests don't hammer the OS
+# config daemon on every call. Environment proxy vars are always read live.
+_SYS_PROXY_TTL = 2.0
+_sys_proxy_lock = threading.Lock()
+_sys_proxy_cached: tuple[float, dict[str, str]] = (0.0, {})
 
-    Fresh on purpose: urllib's own handler snapshots the settings the first
-    time anything is fetched, so a VPN switched on after launch was never used
-    until the app restarted — which reads exactly like the VPN not working.
-    """
+
+def _os_proxies() -> dict[str, str]:
+    global _sys_proxy_cached
+    # Env vars are O(1) in-process dict reads and may be toggled live (or in tests).
+    env = urllib.request.getproxies_environment()
+    if env:
+        return env
+    now = time.monotonic()
+    ts, cached = _sys_proxy_cached
+    if now - ts < _SYS_PROXY_TTL:
+        return cached
+    with _sys_proxy_lock:
+        ts, cached = _sys_proxy_cached
+        if now - ts < _SYS_PROXY_TTL:
+            return cached
+        fresh = urllib.request.getproxies()
+        _sys_proxy_cached = (time.monotonic(), fresh)
+        return fresh
+
+
+def _system_proxy_for(url: str) -> str | None:
+    """What the OS proxy settings say to use for `url`."""
     parts = urlsplit(url)
-    proxies = urllib.request.getproxies()
+    proxies = _os_proxies()
+    if not proxies:
+        return None
     if parts.hostname and urllib.request.proxy_bypass(parts.hostname):
         return None
     return proxies.get(parts.scheme) or proxies.get("all") or None
@@ -143,7 +195,7 @@ def ytdlp_proxy() -> str | None:
 
 
 # --------------------------------------------------------------------------
-# urllib routing
+# SOCKS & urllib routing
 
 
 def _socks_socket(proxy: str, host: str, port: int, timeout) -> socket.socket:
@@ -198,16 +250,26 @@ class _SocksHTTPSConnection(http.client.HTTPSConnection):
 class _Router(urllib.request.ProxyHandler):
     """Picks the proxy per request from the live setting.
 
-    A ProxyHandler subclass so build_opener() leaves the stock one out — that
-    one would apply the startup snapshot of the system proxy on top of ours.
+    Handlers are created lazily on first outbound request so importing `net`
+    doesn't load OpenSSL's CA bundle at process startup.
     """
 
     handler_order = 100
 
     def __init__(self):
         super().__init__({})
-        self._http = urllib.request.HTTPHandler()
-        self._https = urllib.request.HTTPSHandler()
+        self._http: urllib.request.HTTPHandler | None = None
+        self._https: urllib.request.HTTPSHandler | None = None
+
+    def _get_http(self) -> urllib.request.HTTPHandler:
+        if self._http is None:
+            self._http = urllib.request.HTTPHandler()
+        return self._http
+
+    def _get_https(self) -> urllib.request.HTTPSHandler:
+        if self._https is None:
+            self._https = urllib.request.HTTPSHandler(context=_get_ssl_context())
+        return self._https
 
     def _route(self, req):
         proxy = proxy_for(req.full_url)
@@ -217,19 +279,238 @@ class _Router(urllib.request.ProxyHandler):
         if scheme.startswith("socks"):
             if req.type == "https":
                 conn = functools.partial(_SocksHTTPSConnection, proxy=proxy)
-                return self._https.do_open(conn, req)
+                return self._get_https().do_open(conn, req)
             conn = functools.partial(_SocksHTTPConnection, proxy=proxy)
-            return self._http.do_open(conn, req)
+            return self._get_http().do_open(conn, req)
         return self.proxy_open(req, proxy, req.type)
 
     def http_open(self, req):
         return self._route(req)
 
     def https_open(self, req):
+        _ensure_ca_bundle()
         return self._route(req)
 
 
 urllib.request.install_opener(urllib.request.build_opener(_Router()))
+
+
+# --------------------------------------------------------------------------
+# Pooled HTTP/1.1 keep-alive + gzip client
+
+_POOL_MAX_PER_HOST = 8
+_POOL_IDLE_TTL = 45.0
+_pool_lock = threading.Lock()
+# (scheme, host, port, proxy) -> deque[(conn, last_used_monotonic, gen)]
+_pool: dict[tuple[str, str, int, str | None], collections.deque] = {}
+
+
+def _clear_pool() -> None:
+    with _pool_lock:
+        conns = [entry[0] for q in _pool.values() for entry in q]
+        _pool.clear()
+    for conn in conns:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _make_connection(
+    scheme: str, host: str, port: int, proxy: str | None, timeout: float
+) -> tuple[http.client.HTTPConnection, bool]:
+    """Create a fresh HTTPConnection. Returns (conn, is_http_forward_proxy)."""
+    if proxy:
+        p = urlsplit(proxy)
+        pscheme = p.scheme.lower()
+        if pscheme.startswith("socks"):
+            if scheme == "https":
+                return (
+                    _SocksHTTPSConnection(
+                        host, port, proxy=proxy, timeout=timeout, context=_get_ssl_context()
+                    ),
+                    False,
+                )
+            return _SocksHTTPConnection(host, port, proxy=proxy, timeout=timeout), False
+        # HTTP proxy
+        phost = p.hostname or ""
+        pport = p.port or 80
+        proxy_headers: dict[str, str] = {}
+        if p.username is not None:
+            import base64
+
+            creds = f"{unquote(p.username)}:{unquote(p.password or '')}".encode("utf-8")
+            proxy_headers["Proxy-Authorization"] = "Basic " + base64.b64encode(creds).decode("ascii")
+        if scheme == "https":
+            conn = http.client.HTTPSConnection(
+                phost, pport, timeout=timeout, context=_get_ssl_context()
+            )
+            conn.set_tunnel(host, port, headers=proxy_headers or None)
+            return conn, False
+        conn = http.client.HTTPConnection(phost, pport, timeout=timeout)
+        conn._unstream_proxy_headers = proxy_headers  # type: ignore[attr-defined]
+        return conn, True
+
+    if scheme == "https":
+        return (
+            http.client.HTTPSConnection(
+                host, port, timeout=timeout, context=_get_ssl_context()
+            ),
+            False,
+        )
+    return http.client.HTTPConnection(host, port, timeout=timeout), False
+
+
+def _acquire_conn(
+    key: tuple[str, str, int, str | None], timeout: float
+) -> tuple[http.client.HTTPConnection, bool, bool]:
+    """Pop an idle connection or open a new one. Returns (conn, reused, is_fwd_proxy)."""
+    scheme, host, port, proxy = key
+    now = time.monotonic()
+    gen = _proxy_gen
+    with _pool_lock:
+        q = _pool.get(key)
+        while q:
+            conn, used_at, conn_gen, is_fwd = q.pop()
+            if conn_gen == gen and (now - used_at) < _POOL_IDLE_TTL and conn.sock is not None:
+                try:
+                    conn.sock.settimeout(timeout)
+                    conn.timeout = timeout
+                    return conn, True, is_fwd
+                except OSError:
+                    pass
+            try:
+                conn.close()
+            except Exception:
+                pass
+    conn, is_fwd = _make_connection(scheme, host, port, proxy, timeout)
+    return conn, False, is_fwd
+
+
+def _release_conn(
+    key: tuple[str, str, int, str | None],
+    conn: http.client.HTTPConnection,
+    is_fwd: bool,
+    gen: int,
+) -> None:
+    if gen != _proxy_gen or conn.sock is None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return
+    with _pool_lock:
+        q = _pool.setdefault(key, collections.deque())
+        while len(q) >= _POOL_MAX_PER_HOST:
+            old = q.popleft()[0]
+            try:
+                old.close()
+            except Exception:
+                pass
+        q.append((conn, time.monotonic(), gen, is_fwd))
+
+
+def _decompress(data: bytes, encoding: str) -> bytes:
+    enc = (encoding or "").strip().lower()
+    if not enc or enc == "identity":
+        return data
+    if enc == "gzip":
+        return gzip.decompress(data)
+    if enc == "deflate":
+        try:
+            return zlib.decompress(data)
+        except zlib.error:
+            return zlib.decompress(data, -zlib.MAX_WBITS)
+    return data
+
+
+def fetch_bytes(
+    url: str,
+    headers: dict[str, str] | None = None,
+    timeout: float = 15.0,
+    max_redirects: int = 5,
+) -> bytes:
+    """Pooled HTTP/1.1 GET with keep-alive, gzip decompression, redirects and
+    live proxy routing. Raises HTTPError / URLError like urllib.request.urlopen."""
+    current_url = url
+    for _ in range(max_redirects + 1):
+        parts = urlsplit(current_url)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https"):
+            raise URLError(f"Unsupported scheme: {scheme}")
+        host = parts.hostname or ""
+        port = parts.port or (443 if scheme == "https" else 80)
+        proxy = proxy_for(current_url)
+        key = (scheme, host, port, proxy)
+
+        req_headers = {
+            "Accept-Encoding": "gzip, deflate",
+            "Connection": "keep-alive",
+        }
+        if headers:
+            req_headers.update(headers)
+
+        # Retry once transparently if a reused keep-alive socket went stale.
+        for attempt in (0, 1):
+            gen = _proxy_gen
+            conn, reused, is_fwd = _acquire_conn(key, timeout)
+            try:
+                target = (
+                    current_url
+                    if is_fwd
+                    else (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+                )
+                send_headers = req_headers
+                extra_proxy_hdrs = getattr(conn, "_unstream_proxy_headers", None)
+                if is_fwd and extra_proxy_hdrs:
+                    send_headers = {**req_headers, **extra_proxy_hdrs}
+                conn.request("GET", target, headers=send_headers)
+                resp = conn.getresponse()
+                body = resp.read()
+                status = resp.status
+                reason = resp.reason
+                resp_headers = resp.headers
+                will_close = resp.will_close
+            except (
+                http.client.RemoteDisconnected,
+                http.client.BadStatusLine,
+                http.client.CannotSendRequest,
+                BrokenPipeError,
+                ConnectionResetError,
+            ) as exc:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                if reused and attempt == 0:
+                    continue
+                raise URLError(exc) from exc
+            except OSError as exc:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                raise URLError(exc) from exc
+
+            if will_close:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            else:
+                _release_conn(key, conn, is_fwd, gen)
+
+            if status in (301, 302, 303, 307, 308):
+                loc = resp_headers.get("Location")
+                if loc:
+                    current_url = urljoin(current_url, loc)
+                    break
+            if status >= 400:
+                raise HTTPError(current_url, status, reason, resp_headers, None)
+            return _decompress(body, resp_headers.get("Content-Encoding", ""))
+        else:
+            raise URLError("Connection failed")
+    raise URLError("Too many redirects")
 
 
 # --------------------------------------------------------------------------
@@ -298,6 +579,7 @@ _USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 )
+
 
 def _soundcloud_api() -> None:
     # The site itself loads fine from addresses whose API calls come back 401

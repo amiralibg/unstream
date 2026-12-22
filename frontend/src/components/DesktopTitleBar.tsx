@@ -116,7 +116,7 @@ export function DesktopTitleBar({ onOpenPalette }: DesktopTitleBarProps) {
                 {m.desktopNav.commandPaletteHint}
               </span>
             </span>
-            <kbd className="shrink-0 rounded border border-fg/[0.08] bg-well/30 px-1 py-0.2 font-mono text-[9px] font-semibold text-ink-400">
+            <kbd className="shrink-0 rounded border border-fg/[0.08] bg-well/30 px-1.5 py-0.5 font-mono text-[9px] font-semibold leading-none text-ink-400">
               {isMac ? '⌘K' : 'Ctrl+K'}
             </kbd>
           </button>

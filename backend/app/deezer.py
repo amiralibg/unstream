@@ -12,8 +12,8 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
+from . import net
 from .models import Collection, ProviderError, SearchResult, Track
 
 _API = "https://api.deezer.com"
@@ -31,8 +31,8 @@ def _get(path: str, **params) -> dict:
     if params:
         url += "?" + urlencode(params)
     try:
-        with urlopen(Request(url), timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        raw = net.fetch_bytes(url, timeout=15)
+        data = json.loads(raw.decode("utf-8"))
     except URLError as exc:
         raise ProviderError(f"Could not reach Deezer: {exc.reason}") from exc
     except OSError as exc:

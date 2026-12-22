@@ -3,7 +3,7 @@ import { Captions, Check, Download, LoaderCircle, Pause, Play, TriangleAlert } f
 import clsx from 'clsx'
 import { trackFileUrl, type JobTrack, type Track } from '../lib/api'
 import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
-import { togglePreview, usePlayingPreviewId, usePreviewLoading } from '../lib/preview'
+import { togglePreview, usePreviewStatus } from '../lib/preview'
 import { ShareTrack } from './ShareTrack'
 
 interface Props {
@@ -77,12 +77,10 @@ export function TrackRow({
     status === 'tagging' ||
     status === 'retrying'
 
-  const playingId = usePlayingPreviewId()
-  const previewLoading = usePreviewLoading()
-  const isPlaying = onPlay
-    ? Boolean(playback?.active && playback.playing)
-    : playingId === track.id && !previewLoading
-  const isCurrentPreview = onPlay ? Boolean(playback?.active) : playingId === track.id
+  const previewStatus = usePreviewStatus(track.id)
+  const previewLoading = previewStatus === 1
+  const isPlaying = onPlay ? Boolean(playback?.active && playback.playing) : previewStatus === 2
+  const isCurrentPreview = onPlay ? Boolean(playback?.active) : previewStatus !== 0
   const isLoading = onPlay ? Boolean(playback?.active && playback.loading) : previewLoading
 
   return (
