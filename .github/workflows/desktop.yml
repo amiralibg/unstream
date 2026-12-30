@@ -121,7 +121,7 @@ jobs:
       matrix:
         platform:
           - name: macOS-arm64
-            os: macos-15
+            os: macos-latest
             target: aarch64-apple-darwin
             qjs: qjs-darwin-arm64
           # No Intel runners exist anymore (macos-13 is retired — a job pinned
@@ -130,7 +130,7 @@ jobs:
           # for the Python sidecar, a static Intel ffmpeg, and
           # `--target x86_64-apple-darwin` for the Rust shell.
           - name: macOS-x64
-            os: macos-15
+            os: macos-latest
             target: x86_64-apple-darwin
             qjs: qjs-darwin-x86_64
           - name: Linux-x64
