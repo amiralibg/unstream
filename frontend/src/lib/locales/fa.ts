@@ -220,6 +220,7 @@ const fa: Messages = {
     newVersion: 'نسخه جدید در دسترس است:',
     builtBy: 'ساخته‌شده توسط',
     and: 'و',
+    contributors: 'مشارکت‌کنندگان',
     totalDownloads: 'کل',
     clearCompleted: 'پاک‌سازی تمام‌شده‌ها',
     revealInFolder: 'نمایش در پوشه',

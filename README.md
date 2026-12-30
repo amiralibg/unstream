@@ -230,4 +230,4 @@ Unstream is not affiliated with, endorsed by, or connected to Spotify, Deezer, A
 
 ---
 
-Built by [amiralibgi](https://x.com/_amiralibgi) and [yazdanctx](https://x.com/yazdanctx).
+Built by [amiralibgi](https://x.com/_amiralibgi) and [yazdanctx](https://x.com/yazdanctx), with help from [contributors](https://github.com/amiralibg/unstream/graphs/contributors).

@@ -240,6 +240,7 @@ const en = {
     newVersion: 'New version available:',
     builtBy: 'Built by',
     and: 'and',
+    contributors: 'Contributors',
     totalDownloads: 'Total',
     clearCompleted: 'Clear completed',
     revealInFolder: 'Reveal in folder',

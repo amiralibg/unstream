@@ -1161,6 +1161,17 @@ function Shell() {
               />
               yazdanctx
             </a>
+            <span aria-hidden="true" className="text-ink-600">
+              ·
+            </span>
+            <a
+              href="https://github.com/amiralibg/unstream/graphs/contributors"
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-ink-300 underline decoration-ink-600 underline-offset-2 transition hover:text-lime-flash hover:decoration-lime-flash/60"
+            >
+              Contributors
+            </a>
           </div>
         </footer>
       </div>

@@ -151,6 +151,6 @@ docker compose up -d
 
 ---
 
-ساخته‌ی [amiralibgi](https://x.com/_amiralibgi) و [yazdanctx](https://x.com/yazdanctx).
+ساخته‌ی [amiralibgi](https://x.com/_amiralibgi) و [yazdanctx](https://x.com/yazdanctx)، با همراهی [مشارکت‌کنندگان](https://github.com/amiralibg/unstream/graphs/contributors).
 
 </div>

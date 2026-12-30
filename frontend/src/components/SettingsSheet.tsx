@@ -210,6 +210,17 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
           >
             <img src="/yazdan.jpg" alt="" className="size-4 rounded-full object-cover" /> yazdanctx
           </a>
+          <span aria-hidden="true" className="text-ink-700">
+            ·
+          </span>
+          <a
+            href="https://github.com/amiralibg/unstream/graphs/contributors"
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium text-ink-400 underline decoration-ink-700 underline-offset-2 hover:text-lime-flash hover:decoration-lime-flash/40"
+          >
+            {m.desktopNav.contributors}
+          </a>
         </div>
       </div>
     </Sheet>

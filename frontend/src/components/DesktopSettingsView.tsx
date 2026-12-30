@@ -7,6 +7,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Users,
 } from 'lucide-react'
 import clsx from 'clsx'
 import {
@@ -334,6 +335,18 @@ export function DesktopSettingsView({ focusConnection = false }: { focusConnecti
             <Credit href="https://x.com/_amiralibgi" image="/amirali.jpg" name="amiralibgi" />
             <span>{m.desktopNav.and}</span>
             <Credit href="https://x.com/yazdanctx" image="/yazdan.jpg" name="yazdanctx" />
+            <span aria-hidden="true" className="text-ink-700">
+              ·
+            </span>
+            <a
+              href="https://github.com/amiralibg/unstream/graphs/contributors"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.08] bg-fg/[0.03] px-2.5 py-1 text-micro font-medium text-ink-300 transition hover:border-lime-flash/40 hover:text-lime-flash"
+            >
+              <Users className="size-3.5 text-ink-400" />
+              <span>{m.desktopNav.contributors}</span>
+            </a>
           </footer>
         </div>
       </div>
