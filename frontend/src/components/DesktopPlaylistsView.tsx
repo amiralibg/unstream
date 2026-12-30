@@ -37,6 +37,7 @@ import {
 import { revealFile } from '../lib/desktop'
 import { playlistDownloadUrl, useDownloads } from '../lib/downloads'
 import { faNumerals, useMessages } from '../lib/i18n'
+import { useCoverColor } from '../lib/coverColor'
 import { usePlayer } from '../lib/player'
 import {
   playlistKey,
@@ -277,6 +278,8 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
     onError: (err) => push(apiError(err, m), 'error'),
   })
 
+  const ambient = useCoverColor(playlist?.tracks.find((t) => t.cover)?.cover, id)
+
   if (isPending) {
     return (
       <div className="space-y-2.5 p-8">
@@ -329,7 +332,16 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
-      <header className="shrink-0 border-b border-fg/[0.06] px-7 py-6">
+      <header
+        className="shrink-0 border-b border-fg/[0.06] px-7 py-6 transition-[background] duration-500"
+        style={
+          ambient
+            ? {
+                background: `radial-gradient(ellipse 75% 130% at 15% 0%, color-mix(in srgb, ${ambient.primary} 28%, transparent), transparent 72%)`,
+              }
+            : undefined
+        }
+      >
         <div className="flex flex-wrap items-end gap-5">
           <PlaylistCover
             covers={covers}

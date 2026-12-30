@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react'
 import { Disc3, MicVocal, Music2 } from 'lucide-react'
 import clsx from 'clsx'
 import type { ArtistDetail, SearchResult } from '../lib/api'
+import { useCoverColor } from '../lib/coverColor'
 import { faNumerals, localizeSubtitle, useMessages, useStartAlign } from '../lib/i18n'
 import { QuickDownload } from './QuickDownload'
 
@@ -13,9 +14,19 @@ interface Props {
 export function ArtistView({ artist, onPick }: Props) {
   const m = useMessages()
   const startAlign = useStartAlign()
+  const ambient = useCoverColor(artist.picture_url, artist.id)
   return (
     <section className="overflow-hidden rounded-panel border border-ink-700 bg-ink-900">
-      <div className="flex flex-wrap items-center gap-5 border-b border-ink-800 p-5 sm:p-6">
+      <div
+        className="flex flex-wrap items-center gap-5 border-b border-ink-800 p-5 sm:p-6 transition-[background] duration-500"
+        style={
+          ambient
+            ? {
+                background: `radial-gradient(ellipse 75% 130% at 15% 0%, color-mix(in srgb, ${ambient.primary} 28%, transparent), transparent 72%)`,
+              }
+            : undefined
+        }
+      >
         {artist.picture_url ? (
           <img
             src={artist.picture_url}

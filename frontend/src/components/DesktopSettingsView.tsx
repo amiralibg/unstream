@@ -132,9 +132,9 @@ export function DesktopSettingsView({ focusConnection = false }: { focusConnecti
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden bg-ink-950">
       {/* Settings Header */}
-      <header className="shrink-0 border-b border-fg/[0.06] bg-ink-950/90 px-6 sm:px-8 py-5 backdrop-blur-xl">
+      <header className="shrink-0 px-6 sm:px-8 pt-6 pb-2">
         <div className="mx-auto max-w-5xl">
-          <h1 className="font-display text-2xl font-bold tracking-tight text-ink-100">
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink-100">
             {m.desktopNav.settings}
           </h1>
           <p className="mt-1 text-mini text-ink-400">{m.desktopNav.settingsDescription}</p>
@@ -207,15 +207,15 @@ export function DesktopSettingsView({ focusConnection = false }: { focusConnecti
                 <button
                   type="button"
                   onClick={() => downloadsDir && openFolder(downloadsDir)}
-                  className="flex h-8.5 items-center gap-1.5 rounded-ctl border border-fg/[0.08] bg-fg/[0.03] px-3 text-mini font-medium text-ink-300 transition hover:border-lime-flash/40 hover:text-lime-flash active:scale-95"
+                  className="flex h-9 items-center gap-1.5 rounded-full border border-fg/[0.09] bg-fg/[0.045] px-3.5 text-mini font-medium text-ink-200 transition hover:border-fg/[0.16] hover:bg-fg/[0.09] hover:text-ink-100 active:scale-95"
                 >
-                  <FolderOpen className="size-3.5 text-lime-flash" />
+                  <FolderOpen className="size-3.5" />
                   <span>{m.settings.openInFinder}</span>
                 </button>
                 <button
                   type="button"
                   onClick={handlePickFolder}
-                  className="h-8.5 rounded-btn bg-lime-flash px-3.5 text-mini font-bold text-ink-950 transition hover:bg-lime-soft active:scale-95 shadow-sm"
+                  className="h-9 rounded-full bg-lime-flash px-4 text-mini font-bold text-lime-ink transition hover:bg-lime-soft active:scale-95"
                 >
                   {m.settings.changeFolder}
                 </button>

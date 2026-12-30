@@ -28,7 +28,7 @@ const en = {
   theme: {
     label: 'Theme',
     palette: 'Colour',
-    palettes: { lime: 'Original', blue: 'Blue' },
+    palettes: { mono: 'Black', lime: 'Lime', blue: 'Blue' },
     system: 'Match the system',
     light: 'Light',
     dark: 'Dark',
@@ -214,8 +214,42 @@ const en = {
     },
   },
 
+  discovery: {
+    storageError:
+      'Could not save changes on this device. History and privacy settings may revert after restart.',
+    galaxy: 'Galaxy',
+    issue: 'Fortnightly picks',
+    mix: 'New sounds',
+    play: 'Play mix',
+    daily: 'Today',
+    because: 'Inspired by',
+    start: 'Who’s on repeat?',
+    hint: 'Pick an artist or play a song. After 30 seconds, or halfway through a shorter track, it starts shaping your picks.',
+    artist: 'Artist name',
+    go: 'Find music',
+    search: 'Search songs',
+    reset: 'Back to my picks',
+    privacy:
+      'History stays on this device. For recommendations, up to four artist names go to the server and Deezer.',
+    paused: 'History paused',
+    record: 'Listening history',
+    clear: 'Clear history',
+    confirm: 'Clear listening history and saved picks?',
+    cancel: 'Cancel',
+    loading: 'Looking for related artists…',
+    empty: 'No new matches. Try another artist.',
+    error: 'The catalog is unavailable.',
+    retry: 'Retry',
+    plays: (n: number) => (n === 1 ? '1 play' : n + ' plays'),
+    details: 'Larger stars mean more plays. Choose a star to explore related music.',
+    recent: 'Recent listens',
+    read: 'Listening notes',
+    stale: 'Previous picks',
+    personal: 'For you',
+  },
   desktopNav: {
-    search: 'Search & Explore',
+    discover: 'Discover',
+    search: 'Search',
     downloads: 'Downloads',
     library: 'Library',
     playlists: 'Playlists',
@@ -387,6 +421,8 @@ const en = {
   },
 
   player: {
+    expand: 'Show player controls',
+    collapse: 'Hide player controls',
     play: 'Play',
     pause: 'Pause',
     next: 'Next track',
@@ -792,6 +828,23 @@ const en = {
       "Couldn't reach the music services. If you use a VPN, check that it's on — or set its proxy in Settings → Connection.",
     checkConnection: 'Check connection',
     unknown: 'Something went wrong',
+  },
+
+  easter: {
+    studioUnlocked: 'Studio Mode unlocked — pure analog vibes',
+    studioOff: 'Studio Mode off',
+    studioActive: 'Studio Mode · Click to exit',
+    konamiUnlocked: 'Crate-Digger secret unlocked',
+    vinylHint: 'Click to spin · Double-click to swap the record',
+    vinylSearch: (title: string) => `Search “${title}”`,
+    bpmHint: 'Tap to the beat to measure BPM',
+    heroBadge: '5 sources · 320 kbps · synced lyrics',
+    showcaseTabs: {
+      discover: 'Discover',
+      lyrics: 'Lyrics',
+      galaxy: 'Galaxy',
+    },
+    showcaseClickHint: 'Interactive preview — click tabs or hit play',
   },
 }
 

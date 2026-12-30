@@ -1,0 +1,354 @@
+.player-dock {
+  --lit: var(--signal, var(--color-lime-flash));
+  position: relative;
+}
+.player-island {
+  position: relative;
+}
+.player-song .player-art > span,
+.player-copy {
+  animation: track-in 280ms var(--ease-out-expo) both;
+}
+.player-art {
+  scale: 0.92;
+  transition:
+    scale 340ms var(--ease-out-expo),
+    transform 130ms ease-out;
+}
+.player-dock[data-playing='true'] .player-art {
+  scale: 1;
+}
+.player-bars span {
+  background: var(--lit);
+}
+@keyframes track-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.transport-symbol {
+  position: relative;
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+.transport-symbol i {
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  transition: clip-path 200ms var(--ease-out-expo);
+  clip-path: polygon(16% 4%, 54% 26%, 54% 74%, 16% 96%);
+}
+.transport-symbol i + i {
+  clip-path: polygon(52% 25%, 95% 50%, 95% 50%, 52% 75%);
+}
+.transport-symbol[data-pause='true'] i {
+  clip-path: polygon(12% 5%, 40% 5%, 40% 95%, 12% 95%);
+}
+.transport-symbol[data-pause='true'] i + i {
+  clip-path: polygon(60% 5%, 88% 5%, 88% 95%, 60% 95%);
+}
+.player-dock button:active svg {
+  scale: 0.87;
+}
+.player-dock button svg {
+  transition: scale 180ms var(--ease-out-expo);
+}
+.player-seek input {
+  transition: height 170ms var(--ease-out-expo);
+}
+@media (hover: hover) {
+  .player-seek:hover input::-webkit-slider-runnable-track {
+    height: 4px;
+  }
+  .player-seek:hover input {
+    height: 6px;
+  }
+}
+@media (width>=40rem) {
+  .player-island {
+    position: relative;
+    isolation: isolate;
+    border-radius: 999px;
+    padding: 8px 14px 8px 10px;
+    padding-inline: 10px 14px;
+    border: 1px solid color-mix(in oklab, var(--color-fg) 12%, transparent);
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-fg) 7.5%, var(--color-ink-900)),
+      color-mix(in oklab, var(--color-fg) 3%, var(--color-ink-900))
+    );
+    box-shadow:
+      0 18px 46px rgba(0, 0, 0, 0.7),
+      inset 0 1px 0 color-mix(in oklab, var(--color-fg) 14%, transparent);
+    animation: dock-in 320ms var(--ease-out);
+  }
+  .desktop-pill-bg {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .desktop-pill-bg::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      ellipse 44% 160% at 10% 50%,
+      color-mix(in srgb, var(--dock-tint, transparent) 26%, transparent),
+      transparent 72%
+    );
+    transition: background 600ms ease;
+  }
+  .player-dock:dir(rtl) .desktop-pill-bg::before {
+    background: radial-gradient(
+      ellipse 44% 160% at 90% 50%,
+      color-mix(in srgb, var(--dock-tint, transparent) 26%, transparent),
+      transparent 72%
+    );
+  }
+  .desktop-pill-bg::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: url('../assets/signal.png') left center / min(48%, 520px) 100% no-repeat;
+    opacity: 0.14;
+  }
+  .player-dock:dir(rtl) .desktop-pill-bg::after {
+    transform: scaleX(-1);
+  }
+  .player-seek {
+    position: relative;
+    z-index: 10;
+  }
+  .player-art > span {
+    border: 1px solid color-mix(in oklab, var(--color-fg) 14%, transparent);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  }
+}
+@keyframes dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (width<40rem) {
+  :has(+ .player-dock) > .desktop-content :is(.discovery, .flex-1.overflow-y-auto),
+  :has(+ .player-dock) > .desktop-content > .overflow-y-auto {
+    padding-bottom: 56px;
+    scroll-padding-bottom: 56px;
+  }
+  .player-bars {
+    position: absolute;
+    inset-inline-start: 22px;
+    bottom: -2px;
+    padding: 3px;
+    border-radius: 6px;
+    background: #111;
+    scale: 0.8;
+    pointer-events: none;
+    animation: track-in 240ms var(--ease-out-expo);
+  }
+  .player-dock {
+    margin: 6px 10px;
+    position: relative;
+  }
+  .dock-blur {
+    position: absolute;
+    pointer-events: none;
+    inset: -58px -10px -6px;
+    background: linear-gradient(transparent, var(--color-shell) 84%);
+  }
+  .dock-blur i {
+    position: absolute;
+    inset: 0;
+    backdrop-filter: blur(2px);
+    mask-image: linear-gradient(transparent, #000 22%, transparent 55%);
+  }
+  .dock-blur i + i {
+    backdrop-filter: blur(6px);
+    mask-image: linear-gradient(transparent 12%, #000 38%, transparent 78%);
+  }
+  .dock-blur i + i + i {
+    backdrop-filter: blur(14px);
+    mask-image: linear-gradient(transparent 24%, #000 55%);
+  }
+  .player-island {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0;
+    border-radius: 34px;
+    padding: 9px 6px 9px 10px;
+    padding-inline: 10px 6px;
+    border: 1px solid color-mix(in srgb, var(--color-fg) 15%, transparent);
+    background: color-mix(in srgb, var(--color-ink-800) 94%, transparent);
+    box-shadow:
+      0 8px 26px #0003,
+      inset 0 1px #ffffff09;
+    transition: border-radius 320ms var(--ease-out-expo);
+    animation: dock-in 350ms var(--ease-out-expo);
+  }
+  .player-song {
+    gap: 9px;
+    padding-inline-end: 4px;
+  }
+  .player-art > span {
+    border-radius: 50%;
+    transition: border-radius 300ms var(--ease-out-expo);
+  }
+  .transport {
+    gap: 0;
+  }
+  .transport button:not(.play-switch),
+  .island-toggle {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 44px;
+  }
+  .transport button[aria-pressed] {
+    display: none;
+  }
+  .island-toggle {
+    color: var(--color-ink-300);
+  }
+  .island-toggle svg {
+    transition: rotate 300ms var(--ease-out-expo);
+  }
+  .player-island {
+    isolation: isolate;
+  }
+  .island-progress {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    overflow: hidden;
+    color: var(--lit);
+    transition: opacity 150ms ease-out;
+  }
+  /* Overshoot by half the wave width at each end so 0% and 100% are exact. */
+  .wave-fill {
+    position: absolute;
+    inset: 0 -12px;
+    transition: transform 250ms linear;
+  }
+  .wave-fill::before {
+    content: '';
+    position: absolute;
+    inset: 0 24px 0 0;
+    background: linear-gradient(
+      to right,
+      transparent,
+      color-mix(in srgb, currentColor 19%, transparent)
+    );
+  }
+  .wave-fill svg {
+    position: absolute;
+    right: 0;
+    top: 0;
+    height: 200%;
+    width: 24px;
+    animation: wave-travel 3.6s linear infinite paused;
+  }
+  .player-dock[data-playing='true'][data-expanded='false'] .wave-fill svg {
+    animation-play-state: running;
+  }
+  @keyframes wave-travel {
+    to {
+      transform: translateY(-50%);
+    }
+  }
+  .island-drawer {
+    grid-column: 1/-1;
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      grid-template-rows 320ms var(--ease-out-expo),
+      opacity 150ms ease-out,
+      visibility 0s 320ms;
+  }
+  .island-drawer > div {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .player-dock[data-expanded='true'] {
+    & .player-island {
+      border-radius: 24px;
+    }
+    & .island-toggle svg {
+      rotate: 180deg;
+    }
+    & .player-art > span {
+      border-radius: 12px;
+    }
+    & .island-progress {
+      opacity: 0;
+    }
+    & .island-drawer {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      visibility: visible;
+      transition-delay: 0s;
+    }
+  }
+  .player-seek {
+    padding: 6px 10px 2px;
+  }
+  .player-seek input[type='range']::-webkit-slider-runnable-track,
+  .island-volume input[type='range']::-webkit-slider-runnable-track {
+    height: 4px;
+  }
+  .island-volume {
+    order: 1;
+    width: 100%;
+    padding-inline: 6px 12px;
+  }
+  .island-volume input {
+    flex: 1;
+  }
+  .player-seek input,
+  .island-volume input {
+    height: 30px;
+    background-size: 100% 4px !important;
+    background-repeat: no-repeat !important;
+    background-position: center !important;
+  }
+  .player-tools {
+    flex-wrap: wrap;
+    justify-content: space-evenly;
+  }
+  .player-tools button {
+    width: 40px;
+    height: 42px;
+  }
+  .player-tools button[aria-pressed='true'] {
+    color: var(--lit);
+  }
+}
+@media (width<23rem) {
+  .transport button:first-of-type + button {
+    display: none;
+  }
+  .player-dock[data-expanded='true'] .transport button:first-of-type + button {
+    display: grid;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .player-dock * {
+    transition-delay: 0s !important;
+  }
+}

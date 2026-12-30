@@ -1,47 +1,54 @@
+import { useId } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
 import clsx from 'clsx'
 import { QUALITIES, qualityLabel } from '../lib/api'
 import { useDownloadSettings } from '../lib/downloads'
 import { useMessages } from '../lib/i18n'
+import { SPRING_SNAPPY } from '../lib/motion'
 
-/** Segmented picker for the audio Unstream asks ffmpeg for: an mp3 bitrate,
- *  or the upload's own stream untouched.
- *
- *  One global preference rather than a control on every download button —
- *  it applies to every job started after it changes, and is remembered
- *  across sessions. Jobs already running keep the quality they started at.
- *
- *  Deliberately neutral: lime marks the primary action on a surface, and
- *  in the header that is never this.
- */
-export function QualityPicker({ className }: { className?: string }) {
+export function QualityPicker({
+  className,
+  compact = false,
+}: {
+  className?: string
+  compact?: boolean
+}) {
   const { quality, setQuality } = useDownloadSettings()
   const m = useMessages()
+  const reduced = useReducedMotion()
+  const pillId = useId()
 
   return (
     <div className={clsx('flex items-center gap-2', className)}>
-      <span className="text-micro font-semibold text-ink-400">{m.quality.label}</span>
+      {!compact && <span className="text-micro font-semibold text-ink-400">{m.quality.label}</span>}
       <div
         role="radiogroup"
         aria-label={m.quality.group}
-        className="flex items-center gap-0.5 rounded-ctl border border-ink-800 bg-ink-900 p-0.5"
+        className="flex items-center gap-0.5 rounded-full border border-fg/[0.09] bg-fg/[0.04] p-0.5"
       >
         {QUALITIES.map((option) => {
           const active = option === quality
           return (
             <button
               key={option}
+              type="button"
               role="radio"
               aria-checked={active}
               title={m.quality.hints[option]}
               onClick={() => setQuality(option)}
               className={clsx(
-                // Segments sit shoulder to shoulder, so a taller strip is what
-                // makes this thumb-usable — not a hit area per segment.
-                'rounded-ctl px-2 py-1 text-micro font-medium tabular-nums transition duration-200 active:scale-95 pointer-coarse:px-2.5 pointer-coarse:py-2',
-                active ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-100',
+                'relative rounded-full px-2.5 py-1 text-micro font-medium tabular-nums transition-colors duration-150 active:scale-95 pointer-coarse:px-3 pointer-coarse:py-1.5',
+                active ? 'text-ink-100' : 'text-ink-400 hover:text-ink-100',
               )}
             >
-              {qualityLabel(option, m)}
+              {active && (
+                <motion.span
+                  layoutId={pillId}
+                  transition={reduced ? { duration: 0.01 } : SPRING_SNAPPY}
+                  className="absolute inset-0 rounded-full bg-fg/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                />
+              )}
+              <span className="relative z-10">{qualityLabel(option, m)}</span>
             </button>
           )
         })}

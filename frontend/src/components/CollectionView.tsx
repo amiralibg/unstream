@@ -23,6 +23,7 @@ import {
   type Track,
 } from '../lib/api'
 import { isDesktop, openFolder, revealFile } from '../lib/desktop'
+import { useCoverColor } from '../lib/coverColor'
 import { useDownloads } from '../lib/downloads'
 import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
 import { useOptionalPlayer } from '../lib/player'
@@ -139,6 +140,7 @@ export function CollectionView({ url, collection }: Props) {
   // ZIP covers one job on the web; on desktop the files are already on disk so
   // we offer "Open folder" instead of creating a redundant archive.
   const desktop = isDesktop()
+  const ambient = useCoverColor(collection.cover_url, url)
   const zipEntry = [...entries].reverse().find((e) => (e.job?.done ?? 0) > 0)
   const shouldVirtualize = collection.tracks.length > VIRTUALIZE_THRESHOLD
   const virtualRows = useVirtualRows({
@@ -148,7 +150,16 @@ export function CollectionView({ url, collection }: Props) {
 
   return (
     <section className="overflow-hidden rounded-panel border border-ink-700 bg-ink-900">
-      <div className="flex flex-wrap items-center gap-5 border-b border-ink-800 p-5 sm:p-6">
+      <div
+        className="flex flex-wrap items-center gap-5 border-b border-ink-800 p-5 sm:p-6 transition-[background] duration-500"
+        style={
+          ambient
+            ? {
+                background: `radial-gradient(ellipse 75% 130% at 15% 0%, color-mix(in srgb, ${ambient.primary} 28%, transparent), transparent 72%)`,
+              }
+            : undefined
+        }
+      >
         {collection.cover_url ? (
           <img
             src={collection.cover_url}

@@ -1,0 +1,121 @@
+.listening-map {
+  container-type: inline-size;
+  color: var(--color-ink-100);
+  border: 1px solid var(--hair);
+  border-radius: 22px;
+  padding: clamp(12px, 3cqw, 24px) clamp(10px, 2.5cqw, 20px) clamp(24px, 4cqw, 34px);
+  background: var(--color-panel);
+
+  & > div {
+    position: relative;
+  }
+
+  & svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: currentColor;
+    opacity: 0.2;
+    pointer-events: none;
+  }
+
+  & button {
+    position: absolute;
+    aspect-ratio: 1;
+    min-width: 44px;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    border-radius: 50%;
+    outline-offset: 4px;
+  }
+
+  & .map-record {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #1c1c1c;
+    border: 1px solid #373737;
+    box-shadow:
+      inset 0 0 0 3px #161616,
+      inset 0 0 0 4px #333,
+      inset 0 0 0 7px #191919,
+      inset 0 0 0 8px #303030;
+    container-type: inline-size;
+    transition:
+      transform 220ms var(--ease-out-expo),
+      border-color 220ms ease;
+  }
+
+  & button:focus-visible .map-record {
+    transform: scale(1.06);
+    border-color: color-mix(in srgb, var(--color-ink-100) 40%, transparent);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    & button:hover .map-record {
+      transform: scale(1.06);
+      border-color: color-mix(in srgb, var(--color-ink-100) 40%, transparent);
+    }
+  }
+
+  & img,
+  & .record-label {
+    width: 84%;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 50%;
+  }
+
+  & .record-label {
+    display: grid;
+    place-items: center;
+    width: 55%;
+    background: #e2e0d9;
+    color: #202020;
+    font-size: clamp(10px, 20cqw, 20px);
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  & .map-caption {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: min(31cqw, 180px);
+    padding-inline: 5px;
+    border-radius: 6px;
+    background: var(--color-panel);
+    font-size: clamp(12px, 2cqw, 14px);
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  & bdi,
+  & small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & small {
+    font-weight: 400;
+  }
+
+  & button:is([aria-current], :hover, :focus-visible) .map-record::after {
+    content: '';
+    position: absolute;
+    bottom: 8%;
+    right: 8%;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--signal, var(--accent));
+    box-shadow: 0 0 0 2px var(--color-panel);
+  }
+}

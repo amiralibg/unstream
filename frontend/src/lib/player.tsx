@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { getRecommendations, type PlaylistTrackInput } from './api'
+import { trackListening } from './listening'
 import { recommendationQueueItem } from './playlists'
 import { onPreviewStart, stopPreview } from './preview'
 
@@ -336,6 +337,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const ensureAudio = useCallback(() => {
     if (audioRef.current) return audioRef.current
     const el = new Audio()
+    trackListening(el, () => queueRef.current[indexRef.current])
     el.preload = 'metadata'
     el.volume = levelRef.current.volume
     el.muted = levelRef.current.muted

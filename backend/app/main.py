@@ -19,18 +19,20 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from difflib import SequenceMatcher
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StringConstraints
 
 # Importing `net` installs the proxy-aware opener every provider's urlopen()
 # goes through, before the first request can be served.
 from . import (
     analytics,
     deezer,
+    discovery,
     downloader,
     embed,
     itunes,
@@ -1175,6 +1177,25 @@ def playlist_export(playlist_id: str, body: PlaylistExport) -> dict:
     except OSError as exc:
         raise HTTPException(status_code=400, detail=f"Could not write the file: {exc}") from exc
     return {"path": str(path.resolve()), "dir": str(path.parent.resolve()), "filename": path.name}
+
+
+class DiscoveryRequest(BaseModel):
+    artists: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]] = Field(
+        min_length=1, max_length=4
+    )
+
+
+@app.post("/api/discover")
+def discover(request: Request, payload: DiscoveryRequest) -> dict:
+    """Related album and track metadata. Keep seed names out of access logs."""
+    if not stream.enabled():
+        raise HTTPException(status_code=404, detail="Discovery is not enabled here")
+    limits.enforce("search", request)
+    seeds = list(dict.fromkeys(payload.artists))
+    try:
+        return discovery.discover(seeds)
+    except ProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.get("/api/recommend")

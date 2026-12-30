@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
 import {
   ArrowDownToLine,
   AudioLines,
@@ -7,6 +8,8 @@ import {
   Library,
   ListMusic,
   LoaderCircle,
+  Orbit,
+  FolderCog,
   Search,
   Settings,
 } from 'lucide-react'
@@ -21,11 +24,12 @@ import {
 } from '../lib/desktop'
 import { useDownloads } from '../lib/downloads'
 import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
+import { SPRING_SNAPPY } from '../lib/motion'
 import { usePlaylists } from '../lib/playlists'
 import type { RecentSearch } from '../lib/recent'
 import { PlaylistCover } from './Artwork'
 
-export type DesktopTab = 'search' | 'downloads' | 'library' | 'playlists' | 'settings'
+export type DesktopTab = 'discover' | 'search' | 'downloads' | 'library' | 'playlists' | 'settings'
 
 interface DesktopSidebarProps {
   activeTab: DesktopTab
@@ -46,6 +50,7 @@ export function DesktopSidebar({
   onPickRecent,
 }: DesktopSidebarProps) {
   const m = useMessages()
+  const reduced = useReducedMotion()
   const startAlign = useStartAlign()
   const { data: playlists } = usePlaylists()
   const { activeCount, entries } = useDownloads()
@@ -74,6 +79,12 @@ export function DesktopSidebar({
     : '~/Music/Unstream'
 
   const navItems = [
+    {
+      id: 'discover',
+      label: m.desktopNav.discover,
+      icon: Orbit,
+      shortcut: isMac ? '⌘6' : 'Alt+6',
+    },
     {
       id: 'search',
       label: m.desktopNav.search,
@@ -110,35 +121,30 @@ export function DesktopSidebar({
 
   return (
     <aside
-      className="flex h-full w-[14.5rem] shrink-0 select-none flex-col border-e border-fg/[0.06] bg-shell/95 text-ink-300 backdrop-blur-xl"
+      className="flex shrink-0 select-none flex-col bg-shell text-ink-300 max-sm:order-last max-sm:pb-[env(safe-area-inset-bottom)] sm:h-full sm:w-16 sm:overflow-y-auto min-[56.25rem]:w-[14rem]"
       data-no-drag
     >
-      {/* Brand & App Title */}
       <button
         type="button"
-        onClick={() => onSelectTab('search')}
-        className="group flex h-14 shrink-0 items-center gap-3 border-b border-fg/[0.06] px-4 text-start transition hover:bg-fg/[0.02]"
+        onClick={() => onSelectTab('discover')}
+        title={`${m.app.name} · v${m.app.num(info?.version || __APP_VERSION__)}`}
+        aria-label={`${m.app.name} · ${m.desktopNav.discover}`}
+        className="group hidden h-16 shrink-0 items-center justify-center gap-2.5 sm:flex min-[56.25rem]:justify-start min-[56.25rem]:px-5"
       >
-        <span className="relative grid size-9 shrink-0 place-items-center rounded-xl bg-lime-flash text-lime-ink shadow-md shadow-lime-flash/20 transition duration-200 group-active:scale-95">
-          <AudioLines className="size-4.5" strokeWidth={2.4} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className="block truncate font-display text-sm font-bold tracking-tight text-ink-100 group-hover:text-lime-flash transition-colors">
-              {m.app.name}
-            </span>
-            <span className="rounded bg-lime-flash/15 px-1.5 py-0.5 text-[9px] font-bold leading-none text-lime-flash tabular-nums">
-              v{m.app.num(info?.version || __APP_VERSION__)}
-            </span>
-          </span>
-          <span className="block truncate text-[10px] font-medium text-ink-500">
-            {m.desktopNav.musicDownloader}
-          </span>
+        <AudioLines
+          className="size-7 text-lime-flash transition group-active:scale-90"
+          strokeWidth={2.6}
+        />
+        <span className="hidden truncate font-display text-lg font-bold tracking-tight text-ink-100 min-[56.25rem]:block">
+          {m.app.name}
         </span>
       </button>
 
       {/* Main Navigation */}
-      <nav className="shrink-0 space-y-1 px-2.5 py-3" aria-label={m.desktopNav.navigationLabel}>
+      <nav
+        className="grid shrink-0 grid-cols-6 gap-0.5 p-1 sm:grid-cols-1 sm:px-2 sm:pb-5 min-[56.25rem]:px-3"
+        aria-label={m.desktopNav.navigationLabel}
+      >
         {navItems.map(({ id, label, icon: Icon, shortcut }) => {
           const active = activeTab === id
           return (
@@ -147,37 +153,52 @@ export function DesktopSidebar({
               type="button"
               onClick={() => onSelectTab(id)}
               aria-current={active ? 'page' : undefined}
+              aria-label={
+                id === 'downloads' && activeCount
+                  ? `${label} · ${m.desktopNav.activeDownloads(activeCount)}`
+                  : label
+              }
+              title={`${label} (${shortcut})`}
               className={clsx(
-                'group relative flex h-10 w-full items-center gap-2.5 rounded-ctl px-3 text-xs font-semibold transition duration-150 active:scale-[0.985]',
+                'group relative flex h-11 w-full items-center justify-center gap-3 rounded-xl text-[13px] font-medium transition-colors min-[56.25rem]:h-10 min-[56.25rem]:px-3',
                 active
-                  ? 'bg-lime-flash/[0.09] text-ink-100 border border-lime-flash/25 shadow-sm shadow-shade/40'
-                  : 'text-ink-400 hover:bg-fg/[0.045] hover:text-ink-100 border border-transparent',
+                  ? 'font-semibold text-ink-100'
+                  : 'text-ink-300 hover:bg-fg/[0.045] hover:text-ink-100',
               )}
             >
               {active && (
-                <span className="absolute inset-y-2 start-0 w-1 rounded-full bg-lime-flash shadow-sm shadow-lime-flash/40" />
+                <motion.span
+                  layoutId="sidebar-active-pill"
+                  transition={reduced ? { duration: 0.12 } : SPRING_SNAPPY}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 rounded-xl border border-fg/[0.09] bg-gradient-to-b from-fg/[0.11] to-fg/[0.05] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]"
+                />
               )}
               <Icon
                 className={clsx(
-                  'size-4 shrink-0 transition-colors',
-                  active ? 'text-lime-flash' : 'text-ink-400 group-hover:text-ink-200',
+                  'relative z-10 size-[18px] shrink-0 transition-colors',
+                  active
+                    ? 'text-[color:var(--signal,var(--color-lime-flash))]'
+                    : 'group-hover:text-ink-100',
                 )}
                 strokeWidth={active ? 2.3 : 2}
               />
-              <span className="min-w-0 flex-1 truncate text-start">{label}</span>
+              <span className="relative z-10 hidden min-w-0 flex-1 truncate text-start min-[56.25rem]:block">
+                {label}
+              </span>
 
               {/* Downloads live counter */}
               {id === 'downloads' && activeCount > 0 ? (
-                <span className="flex items-center gap-1 rounded-full bg-lime-flash px-2 py-0.5 text-[10px] font-bold text-lime-ink shadow-sm shadow-lime-flash/25">
-                  <LoaderCircle className="size-2.5 animate-spin" />
+                <span className="flex items-center gap-1 rounded-full bg-lime-flash px-1.5 py-0.5 text-[10px] font-bold text-lime-ink max-[56.25rem]:absolute max-[56.25rem]:end-0 max-[56.25rem]:top-0">
+                  <LoaderCircle className="hidden size-2.5 animate-spin min-[56.25rem]:block" />
                   <span className="tabular-nums">{m.app.num(activeCount)}</span>
                 </span>
               ) : id === 'downloads' && entries.length > 0 ? (
-                <span className="min-w-5 rounded-full bg-fg/[0.07] px-1.5 py-0.5 text-center text-[10px] font-medium text-ink-400 tabular-nums">
+                <span className="hidden text-xs text-ink-400 tabular-nums min-[56.25rem]:inline-block">
                   {m.app.num(entries.length)}
                 </span>
               ) : (
-                <kbd className="hidden group-hover:inline-block text-[9px] font-mono text-ink-500 opacity-60">
+                <kbd className="hidden text-[10px] font-mono text-ink-400 min-[56.25rem]:group-hover:inline-block">
                   {shortcut}
                 </kbd>
               )}
@@ -187,10 +208,10 @@ export function DesktopSidebar({
       </nav>
 
       {/* Playlists & Recent Searches Quick-Jump */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2 space-y-3">
+      <div className="hidden min-h-12 flex-1 overflow-y-auto px-2 pb-2 space-y-3 sm:block min-[56.25rem]:px-3">
         {playlists && playlists.length > 0 && (
           <div>
-            <p className="px-3 pb-1.5 pt-1 text-[10px] font-semibold text-ink-500">
+            <p className="hidden px-3 pb-1.5 pt-1 text-[11px] font-semibold text-ink-400 min-[56.25rem]:block">
               {m.desktopNav.playlists}
             </p>
             {playlists.map((playlist) => {
@@ -201,8 +222,9 @@ export function DesktopSidebar({
                   type="button"
                   onClick={() => onOpenPlaylist?.(playlist.id)}
                   aria-label={m.playlists.open(playlist.name)}
+                  title={playlist.name}
                   className={clsx(
-                    'flex h-9 w-full items-center gap-2.5 rounded-ctl px-2 text-start transition',
+                    'flex h-10 w-full items-center justify-center gap-2.5 rounded-ctl px-2 text-start transition',
                     active
                       ? 'bg-fg/[0.06] text-ink-100'
                       : 'text-ink-400 hover:bg-fg/[0.04] hover:text-ink-100',
@@ -216,7 +238,7 @@ export function DesktopSidebar({
                   />
                   <span
                     className={clsx(
-                      'min-w-0 flex-1 truncate text-[12px] font-medium',
+                      'hidden min-w-0 flex-1 truncate text-xs font-medium min-[56.25rem]:block',
                       startAlign,
                       faNumerals(playlist.name),
                     )}
@@ -231,8 +253,8 @@ export function DesktopSidebar({
         )}
 
         {sidebarRecents.length > 0 && onPickRecent && (
-          <div className="border-t border-fg/[0.06] pt-3">
-            <p className="mb-1.5 flex items-center gap-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-ink-500">
+          <div className="hidden pt-3 min-[56.25rem]:block">
+            <p className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-semibold text-ink-400">
               <Clock className="size-3 shrink-0" />
               <span>{m.recent.heading}</span>
             </p>
@@ -244,7 +266,7 @@ export function DesktopSidebar({
                     onClick={() => onPickRecent(item.input)}
                     dir="auto"
                     className={clsx(
-                      'w-full truncate rounded-ctl px-2.5 py-1.5 text-[11px] font-medium text-ink-400 transition hover:bg-fg/[0.04] hover:text-ink-100',
+                      'w-full truncate rounded-ctl px-2.5 py-1.5 text-xs font-medium text-ink-300 transition hover:bg-fg/[0.04] hover:text-ink-100',
                       startAlign,
                       faNumerals(item.input),
                     )}
@@ -259,30 +281,25 @@ export function DesktopSidebar({
         )}
       </div>
 
-      {/* Downloads Directory */}
-      <div className="border-t border-fg/[0.06] p-3 space-y-2 bg-well/20">
-        <div className="flex items-center justify-between px-1 text-[10px] font-semibold text-ink-400">
-          <span>{m.settings.downloadsFolder}</span>
-          <button
-            type="button"
-            onClick={handlePickFolder}
-            className="rounded px-1.5 py-0.5 transition hover:bg-fg/[0.08] hover:text-lime-flash"
-          >
-            {m.settings.changeFolder}
-          </button>
-        </div>
-
+      <div className="hidden shrink-0 items-center gap-1 p-2 sm:flex sm:flex-col min-[56.25rem]:flex-row min-[56.25rem]:p-3">
         <button
           type="button"
           onClick={handleOpenFolder}
-          title={m.settings.openInFinder}
-          dir="ltr"
-          className="group flex h-8.5 w-full items-center gap-2 rounded-ctl border border-fg/[0.07] bg-fg/[0.03] px-2.5 text-start transition hover:border-lime-flash/30 hover:bg-fg/[0.06] active:scale-[0.985]"
+          title={displayPath}
+          aria-label={m.settings.openInFinder}
+          className="flex h-9 items-center justify-center gap-2 rounded-full border border-fg/[0.07] bg-fg/[0.035] px-3 text-xs text-ink-300 transition hover:border-fg/[0.12] hover:bg-fg/[0.07] hover:text-ink-100 min-[56.25rem]:flex-1 min-[56.25rem]:justify-start"
         >
-          <FolderOpen className="size-3.5 shrink-0 text-ink-400 transition group-hover:text-lime-flash" />
-          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-ink-400 group-hover:text-ink-200">
-            {displayPath}
-          </span>
+          <FolderOpen className="size-3.5 shrink-0" />
+          <span className="hidden truncate min-[56.25rem]:block">{m.desktopNav.openFolder}</span>
+        </button>
+        <button
+          type="button"
+          onClick={handlePickFolder}
+          title={m.settings.changeFolder}
+          aria-label={m.settings.changeFolder}
+          className="grid size-9 place-items-center rounded-full border border-fg/[0.07] bg-fg/[0.035] text-ink-400 transition hover:border-fg/[0.12] hover:bg-fg/[0.07] hover:text-ink-100"
+        >
+          <FolderCog className="size-3.5" />
         </button>
       </div>
     </aside>

@@ -20,7 +20,9 @@ Paste a **Spotify / Deezer / Apple Music / YouTube / SoundCloud** track, album o
 
 No accounts. No API keys. Nothing paid. You run it, so the files are yours and nobody is standing in between.
 
-The desktop app also plays your library: keep your own **playlists**, download a whole playlist in one go, rearrange the queue, pick a **light or dark theme** in the original lime or in blue, and export a playlist to open on another device (or as `.m3u8` in any other player).
+The desktop app also plays your library: keep your own **playlists**, download a whole playlist in one go, rearrange the queue, pick a **light or dark theme** in black, lime or blue, and export a playlist to open on another device (or as `.m3u8` in any other player).
+
+Desktop **[Discover](docs/DISCOVERY.md)** learns from listening on this device. Start with an artist, explore daily albums, save a fortnightly mix, or browse your listening galaxy.
 
 > The interface ships in **Farsi and English**, switchable from the header. Farsi is the default because that is the audience it was built for ([why](docs/DESIGN.md#farsi-only)); set `UNSTREAM_DEFAULT_LOCALE=en` if you want English to be what people land on.
 

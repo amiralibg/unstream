@@ -19,12 +19,12 @@ import { useMessages } from '../lib/i18n'
 import type { Messages } from '../lib/locales/en'
 
 export const settingsCard =
-  'rounded-panel border border-fg/[0.08] bg-ink-900/70 p-5 sm:p-6 shadow-lg backdrop-blur-sm transition hover:border-fg/[0.12]'
+  'rounded-[22px] border border-fg/[0.09] bg-gradient-to-b from-fg/[0.055] to-fg/[0.02] p-5 sm:p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition hover:border-fg/[0.14]'
 export const settingsCardHeading =
-  'flex items-center gap-2 text-micro font-bold uppercase tracking-wider text-ink-300'
+  'flex items-center gap-2.5 text-micro font-bold uppercase tracking-wider text-ink-300'
 
 const quietButton =
-  'flex h-8.5 items-center gap-1.5 rounded-ctl border border-fg/[0.08] bg-fg/[0.03] px-3 text-mini font-medium text-ink-300 transition hover:border-lime-flash/40 hover:text-lime-flash disabled:opacity-50 active:scale-95'
+  'flex h-8.5 items-center gap-1.5 rounded-full border border-fg/[0.09] bg-fg/[0.045] px-3.5 text-mini font-medium text-ink-200 transition hover:border-fg/[0.18] hover:bg-fg/[0.09] hover:text-ink-100 disabled:opacity-50 active:scale-95'
 
 const COOKIE_BROWSERS = [
   { value: 'firefox', label: 'Firefox' },

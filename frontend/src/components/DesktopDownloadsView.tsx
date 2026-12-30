@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
 import {
   ArrowDownToLine,
   Check,
@@ -25,6 +26,7 @@ import {
 import { isDesktop, revealFile } from '../lib/desktop'
 import { type DownloadEntry, useDownloads } from '../lib/downloads'
 import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
+import { SPRING_SNAPPY } from '../lib/motion'
 import { useToast } from '../lib/toast'
 
 function inFlightFraction(job: Job): number {
@@ -45,6 +47,7 @@ export function DesktopDownloadsView({
   onOpenSettings: () => void
 }) {
   const m = useMessages()
+  const reduced = useReducedMotion()
   const { entries, activeCount, cancel, retry, retryOne, dismiss, clearFinished } = useDownloads()
   const [filter, setFilter] = useState<Filter>('all')
   const completedCount = Math.max(0, entries.length - activeCount)
@@ -76,10 +79,10 @@ export function DesktopDownloadsView({
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden bg-panel">
-      <header className="shrink-0 border-b border-fg/[0.055] bg-panel/95 px-6 sm:px-8 pb-4 pt-5 backdrop-blur-xl">
+      <header className="shrink-0 px-6 sm:px-8 pt-6 pb-4">
         <div className="mx-auto flex max-w-5xl flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="font-display text-2xl font-bold tracking-tight text-ink-100">
+            <h1 className="font-display text-3xl font-bold tracking-tight text-ink-100">
               {m.desktopNav.downloads}
             </h1>
             <p className="mt-1 text-mini text-ink-400">
@@ -90,40 +93,49 @@ export function DesktopDownloadsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex h-9 shrink-0 items-center rounded-[10px] border border-fg/[0.065] bg-well/20 p-1">
-              {filters.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setFilter(item.id)}
-                  className={clsx(
-                    'flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[11px] font-semibold transition duration-150',
-                    filter === item.id
-                      ? 'bg-fg/[0.09] text-ink-100 shadow-sm'
-                      : 'text-ink-500 hover:text-ink-200',
-                  )}
-                >
-                  <span className="max-w-28 truncate">{item.label}</span>
-                  <span
+            <div className="flex h-9 shrink-0 items-center rounded-full border border-fg/[0.08] bg-fg/[0.05] p-1">
+              {filters.map((item) => {
+                const isSelected = filter === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setFilter(item.id)}
                     className={clsx(
-                      'min-w-4 rounded-full px-1 text-center text-[9px] tabular-nums',
-                      filter === item.id
-                        ? item.id === 'failed'
-                          ? 'bg-danger/20 text-danger'
-                          : 'bg-lime-flash/15 text-lime-flash'
-                        : 'text-ink-500',
+                      'relative flex h-7 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold transition-colors',
+                      isSelected ? 'text-ink-100' : 'text-ink-400 hover:text-ink-200',
                     )}
                   >
-                    {m.app.num(item.count)}
-                  </span>
-                </button>
-              ))}
+                    {isSelected && (
+                      <motion.span
+                        layoutId="downloads-filter-pill"
+                        transition={reduced ? { duration: 0.12 } : SPRING_SNAPPY}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full bg-gradient-to-b from-fg/[0.14] to-fg/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+                      />
+                    )}
+                    <span className="relative z-10 max-w-28 truncate">{item.label}</span>
+                    <span
+                      className={clsx(
+                        'relative z-10 min-w-4 rounded-full px-1 text-center text-[9px] tabular-nums',
+                        isSelected
+                          ? item.id === 'failed'
+                            ? 'bg-danger/20 text-danger'
+                            : 'text-[color:var(--signal,var(--color-lime-flash))]'
+                          : 'text-ink-400',
+                      )}
+                    >
+                      {m.app.num(item.count)}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
             {completedCount > 0 && (
               <button
                 type="button"
                 onClick={clearFinished}
-                className="flex h-9 items-center gap-1.5 rounded-[10px] border border-ink-800 bg-ink-900 px-3 text-[11px] font-semibold text-ink-400 transition hover:border-ink-700 hover:text-ink-100 active:scale-95"
+                className="flex h-9 items-center gap-1.5 rounded-full border border-fg/[0.09] bg-fg/[0.045] px-3.5 text-[11px] font-semibold text-ink-300 transition hover:border-fg/[0.16] hover:bg-fg/[0.09] hover:text-ink-100 active:scale-95"
               >
                 <Trash2 className="size-3.5" />
                 <span>{m.desktopNav.clearCompleted}</span>
@@ -136,24 +148,24 @@ export function DesktopDownloadsView({
       <div className="min-h-0 flex-1 overflow-y-auto px-6 sm:px-8 py-5">
         <div className="mx-auto max-w-5xl space-y-3">
           {filtered.length === 0 ? (
-            <div className="flex min-h-[22rem] animate-fade-up flex-col items-center justify-center text-center">
-              <div className="grid size-14 place-items-center rounded-2xl border border-fg/[0.06] bg-fg/[0.025] text-ink-500 shadow-[0_14px_40px_rgba(0,0,0,0.18)]">
+            <div className="mx-auto mt-6 flex max-w-md flex-col items-center justify-center rounded-[24px] border border-fg/[0.09] bg-gradient-to-b from-fg/[0.055] to-fg/[0.02] p-10 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+              <div className="grid size-14 place-items-center rounded-2xl border border-fg/[0.1] bg-fg/[0.06] text-ink-200">
                 <ArrowDownToLine className="size-6" strokeWidth={1.7} />
               </div>
-              <h2 className="mt-4 font-display text-sm font-semibold text-ink-200">
+              <h2 className="mt-4 font-display text-base font-bold text-ink-100">
                 {filter === 'all'
                   ? m.hero.appEmpty
                   : filter === 'active'
                     ? m.desktopNav.noActiveDownloads
                     : m.desktopNav.noCompletedDownloads}
               </h2>
-              <p className="mt-1 max-w-xs text-xs leading-5 text-ink-500">
+              <p className="mt-1.5 max-w-xs text-xs leading-5 text-ink-400">
                 {m.desktopNav.emptyDownloadsHint}
               </p>
               <button
                 type="button"
                 onClick={onGoToSearch}
-                className="mt-5 flex h-9 items-center gap-2 rounded-[9px] bg-lime-flash px-4 text-xs font-bold text-lime-ink transition hover:bg-lime-soft active:scale-95"
+                className="mt-5 flex h-9.5 items-center gap-2 rounded-full bg-lime-flash px-5 text-xs font-bold text-lime-ink transition hover:bg-lime-soft active:scale-95"
               >
                 <Search className="size-3.5" />
                 {m.desktopNav.search}

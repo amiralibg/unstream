@@ -1,23 +1,32 @@
+import { useId } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
 import { Monitor, Moon, Sun } from 'lucide-react'
 import clsx from 'clsx'
 import { useMessages } from '../lib/i18n'
+import { SPRING_SNAPPY } from '../lib/motion'
 import { setThemePreference, THEME_PREFERENCES, useThemePreference } from '../lib/theme'
 
 const ICONS = { system: Monitor, light: Sun, dark: Moon }
 
-/** Light, dark, or follow the system — a radiogroup like the language and
- *  quality strips beside it, so all three sit on one baseline. */
-export function ThemePicker({ className }: { className?: string }) {
+export function ThemePicker({
+  className,
+  compact = false,
+}: {
+  className?: string
+  compact?: boolean
+}) {
   const m = useMessages()
   const current = useThemePreference()
+  const reduced = useReducedMotion()
+  const pillId = useId()
 
   return (
     <div className={clsx('flex items-center gap-2', className)}>
-      <span className="text-micro font-semibold text-ink-400">{m.theme.label}</span>
+      {!compact && <span className="text-micro font-semibold text-ink-400">{m.theme.label}</span>}
       <div
         role="radiogroup"
         aria-label={m.theme.label}
-        className="flex items-center gap-0.5 rounded-ctl border border-ink-800 bg-ink-900 p-0.5"
+        className="flex items-center gap-0.5 rounded-full border border-fg/[0.09] bg-fg/[0.04] p-0.5"
       >
         {THEME_PREFERENCES.map((option) => {
           const Icon = ICONS[option]
@@ -32,11 +41,18 @@ export function ThemePicker({ className }: { className?: string }) {
               title={m.theme[option]}
               onClick={() => setThemePreference(option)}
               className={clsx(
-                'grid size-[26px] place-items-center rounded-ctl transition duration-200 active:scale-95 pointer-coarse:size-8',
-                active ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-100',
+                'relative grid size-[26px] place-items-center rounded-full transition-colors duration-150 active:scale-95 pointer-coarse:size-8',
+                active ? 'text-ink-100' : 'text-ink-400 hover:text-ink-100',
               )}
             >
-              <Icon className="size-3.5" />
+              {active && (
+                <motion.span
+                  layoutId={pillId}
+                  transition={reduced ? { duration: 0.01 } : SPRING_SNAPPY}
+                  className="absolute inset-0 rounded-full bg-fg/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+                />
+              )}
+              <Icon className="relative z-10 size-3.5" />
             </button>
           )
         })}

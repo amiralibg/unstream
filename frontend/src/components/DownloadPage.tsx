@@ -1,38 +1,57 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import {
-  Apple,
-  AudioLines,
   Check,
   ChevronDown,
   Copy,
+  Disc3,
   Download,
   ExternalLink,
   FolderDown,
   FolderOpen,
-  Grid2x2,
   HardDrive,
   ListMusic,
   Mic2,
   Music,
+  Orbit,
+  Pause,
   Play,
   RefreshCw,
   Search,
   Settings,
   ShieldCheck,
-  Sparkles,
-  Terminal,
+  SkipBack,
+  SkipForward,
   Zap,
 } from 'lucide-react'
 import clsx from 'clsx'
+import signalWaveUrl from '../assets/signal.png'
 import { LocaleProvider, useDirectional, useMessages } from '../lib/i18n'
-import { LanguagePicker } from './LanguagePicker'
+import { EASE_OUT, SPRING_SNAPPY } from '../lib/motion'
 import { isLocal } from '../lib/desktop'
 import { RELEASES_URL, detectArm, detectOS, filesFor, useRelease, type OS } from '../lib/release'
+import { ToastProvider, useToast } from '../lib/toast'
+import { playNote, playVinylTick } from '../lib/webSynth'
+import { AppleIcon, LinuxIcon, WindowsIcon } from './icons'
+import { BrandEmblem } from './BrandEmblem'
+import { LanguagePicker } from './LanguagePicker'
+import { PalettePicker } from './PalettePicker'
+import { ThemePicker } from './ThemePicker'
+import {
+  AcousticBurst,
+  BpmTapper,
+  StudioModePill,
+  TiltSpotlightCard,
+  useSecretCode,
+} from './WebEasterEggs'
 
 const MAC_QUARANTINE_CMD = 'sudo xattr -cr /Applications/Unstream.app'
 const MAC_RESIGN_CMD = 'sudo codesign --force --deep --sign - /Applications/Unstream.app'
 const LINUX_APPIMAGE_CMD = 'chmod +x Unstream_*.AppImage && ./Unstream_*.AppImage'
 const LINUX_DEB_CMD = 'sudo apt install ./Unstream_*.deb'
+
+const SURFACE_CARD =
+  'border border-fg/[0.085] bg-ink-900/95 shadow-[0_10px_30px_color-mix(in_oklab,var(--color-shade)_22%,transparent),inset_0_1px_0_rgba(255,255,255,0.05)]'
 
 function CopyButton({
   text,
@@ -52,17 +71,21 @@ function CopyButton({
           .writeText(text)
           .then(() => {
             setCopied(true)
+            playNote(5, 0.028)
             window.setTimeout(() => setCopied(false), 1600)
           })
           .catch(() => {})
       }}
       aria-label={label}
-      className="inline-flex items-center gap-1.5 rounded-ctl border border-ink-700 bg-ink-800/80 px-2.5 py-1 text-micro font-medium text-ink-200 transition hover:border-ink-500 hover:text-ink-100 active:scale-95"
+      className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.1] bg-fg/[0.05] px-3 py-1 text-micro font-medium text-ink-200 transition hover:border-fg/[0.2] hover:bg-fg/[0.1] hover:text-ink-100 active:scale-95"
     >
       {copied ? (
         <>
-          <Check className="size-3 text-lime-flash" />
-          <span className="text-lime-flash">{copiedLabel}</span>
+          <Check
+            className="size-3 animate-pop"
+            style={{ color: 'var(--signal, var(--color-lime-flash))' }}
+          />
+          <span style={{ color: 'var(--signal, var(--color-lime-flash))' }}>{copiedLabel}</span>
         </>
       ) : (
         <>
@@ -74,20 +97,23 @@ function CopyButton({
   )
 }
 
-const OS_ICONS = { mac: Apple, windows: Grid2x2, linux: Terminal } as const
+const OS_ICONS = { mac: AppleIcon, windows: WindowsIcon, linux: LinuxIcon } as const
 
-/** A command to paste, with its own copy button. Commands are code, not copy:
- *  they stay Latin and left-to-right in every locale. */
 function CommandBlock({ command, caption }: { command: string; caption: string }) {
   const t = useMessages().download
   return (
-    <div className="overflow-hidden rounded-btn border border-ink-800 bg-black/50">
-      <div className="flex items-center justify-between gap-3 border-b border-ink-800/80 px-4 py-2">
+    <div className="overflow-hidden rounded-[18px] border border-fg/[0.09] bg-ink-950/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+      <div className="flex items-center justify-between gap-3 border-b border-fg/[0.07] px-4 py-2">
         <span className="text-micro text-ink-400">{caption}</span>
         <CopyButton text={command} label={t.copy} copiedLabel={t.copied} />
       </div>
       <div dir="ltr" className="overflow-x-auto p-4 font-mono text-mini text-ink-100">
-        <span className="me-2 font-bold text-lime-flash select-none">$</span>
+        <span
+          className="me-2 font-bold select-none"
+          style={{ color: 'var(--signal, var(--color-lime-flash))' }}
+        >
+          $
+        </span>
         <code className="select-all">{command}</code>
       </div>
     </div>
@@ -98,7 +124,7 @@ function GuideStep({ n, children }: { n: number; children: ReactNode }) {
   const m = useMessages()
   return (
     <li className="flex gap-3.5">
-      <span className="grid size-6 shrink-0 place-items-center rounded-full border border-ink-700 bg-ink-800 text-micro font-bold text-ink-100 tabular-nums">
+      <span className="grid size-6 shrink-0 place-items-center rounded-full border border-fg/[0.12] bg-fg/[0.06] text-micro font-bold text-ink-100 tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
         {m.app.num(n)}
       </span>
       <div className="min-w-0 flex-1 space-y-3 pt-0.5 text-mini leading-relaxed text-ink-300">
@@ -108,11 +134,10 @@ function GuideStep({ n, children }: { n: number; children: ReactNode }) {
   )
 }
 
-/** What to do the first time each OS refuses to open an unsigned app. Opens
- *  on the visitor's own OS; the others are one tab away for anyone
- *  downloading for a different machine. */
 function FirstLaunchGuide({ initialOs }: { initialOs: OS }) {
   const t = useMessages().download
+  const reduced = useReducedMotion()
+  const pillId = useId()
   const [os, setOs] = useState<OS>(initialOs)
   const tabs: { id: OS; label: string }[] = [
     { id: 'mac', label: t.mac },
@@ -134,7 +159,7 @@ function FirstLaunchGuide({ initialOs }: { initialOs: OS }) {
         <div
           role="radiogroup"
           aria-label={t.guideTabs}
-          className="flex h-9 items-center rounded-ctl border border-ink-800 bg-ink-900 p-1"
+          className="flex items-center gap-0.5 rounded-full border border-fg/[0.09] bg-fg/[0.04] p-1"
         >
           {tabs.map((tab) => {
             const Icon = OS_ICONS[tab.id]
@@ -147,283 +172,741 @@ function FirstLaunchGuide({ initialOs }: { initialOs: OS }) {
                 aria-checked={active}
                 onClick={() => setOs(tab.id)}
                 className={clsx(
-                  'flex h-7 items-center gap-1.5 rounded-[7px] px-3 text-micro font-semibold transition-colors duration-150',
-                  active ? 'bg-ink-700 text-ink-100' : 'text-ink-400 hover:text-ink-100',
+                  'relative flex h-8 items-center gap-1.5 rounded-full px-3.5 text-micro font-semibold transition-colors duration-150',
+                  active ? 'text-ink-100' : 'text-ink-400 hover:text-ink-100',
                 )}
               >
-                <Icon className="size-3.5" />
-                {tab.label}
+                {active && (
+                  <motion.span
+                    layoutId={pillId}
+                    transition={reduced ? { duration: 0.01 } : SPRING_SNAPPY}
+                    className="absolute inset-0 rounded-full bg-fg/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+                  />
+                )}
+                <Icon className="relative z-10 size-3.5" />
+                <span className="relative z-10">{tab.label}</span>
               </button>
             )
           })}
         </div>
       </div>
 
-      <ol
-        key={os}
-        className="mt-6 animate-fade-up space-y-6 rounded-panel border border-ink-800 bg-ink-900/60 p-5 sm:p-6"
-      >
-        {os === 'mac' && (
-          <>
-            <GuideStep n={1}>
-              <p>{t.macStepInstall}</p>
-              <CommandBlock command={MAC_QUARANTINE_CMD} caption="Terminal" />
-            </GuideStep>
-            <GuideStep n={2}>
-              <p>{t.macStepResign}</p>
-              <CommandBlock command={MAC_RESIGN_CMD} caption={t.resignCaption} />
-            </GuideStep>
-            <GuideStep n={3}>
-              <p>{t.macStepOpen}</p>
-            </GuideStep>
-          </>
-        )}
-        {os === 'windows' && (
-          <>
-            <GuideStep n={1}>
-              <p>{t.winStepInstall}</p>
-            </GuideStep>
-            <GuideStep n={2}>
-              <p>{t.winStepSmartScreen}</p>
-            </GuideStep>
-          </>
-        )}
-        {os === 'linux' && (
-          <>
-            <GuideStep n={1}>
-              <p>{t.linuxStepAppImage}</p>
-              <CommandBlock command={LINUX_APPIMAGE_CMD} caption="Terminal" />
-            </GuideStep>
-            <GuideStep n={2}>
-              <p>{t.linuxStepDeb}</p>
-              <CommandBlock command={LINUX_DEB_CMD} caption="Terminal" />
-            </GuideStep>
-          </>
-        )}
-      </ol>
+      <div className={clsx('mt-6 overflow-hidden rounded-[24px] p-5 sm:p-6', SURFACE_CARD)}>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.ol
+            key={os}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={{ duration: 0.2, ease: EASE_OUT }}
+            className="space-y-6"
+          >
+            {os === 'mac' && (
+              <>
+                <GuideStep n={1}>
+                  <p>{t.macStepInstall}</p>
+                  <CommandBlock command={MAC_QUARANTINE_CMD} caption="Terminal" />
+                </GuideStep>
+                <GuideStep n={2}>
+                  <p>{t.macStepResign}</p>
+                  <CommandBlock command={MAC_RESIGN_CMD} caption={t.resignCaption} />
+                </GuideStep>
+                <GuideStep n={3}>
+                  <p>{t.macStepOpen}</p>
+                </GuideStep>
+              </>
+            )}
+            {os === 'windows' && (
+              <>
+                <GuideStep n={1}>
+                  <p>{t.winStepInstall}</p>
+                </GuideStep>
+                <GuideStep n={2}>
+                  <p>{t.winStepSmartScreen}</p>
+                </GuideStep>
+              </>
+            )}
+            {os === 'linux' && (
+              <>
+                <GuideStep n={1}>
+                  <p>{t.linuxStepAppImage}</p>
+                  <CommandBlock command={LINUX_APPIMAGE_CMD} caption="Terminal" />
+                </GuideStep>
+                <GuideStep n={2}>
+                  <p>{t.linuxStepDeb}</p>
+                  <CommandBlock command={LINUX_DEB_CMD} caption="Terminal" />
+                </GuideStep>
+              </>
+            )}
+          </motion.ol>
+        </AnimatePresence>
+      </div>
     </section>
   )
 }
 
-/** The questions the support inbox actually gets. Native <details>, so each
- *  answer opens with the keyboard and is found by the browser's own search. */
 function Troubleshooting() {
   const t = useMessages().download
+  const reduced = useReducedMotion()
+  const [openIndex, setOpenIndex] = useState<number | null>(0)
+
   return (
     <section aria-labelledby="troubleshooting" className="mt-16 sm:mt-20">
       <h2 id="troubleshooting" className="font-display text-2xl font-bold text-ink-100">
         {t.faqTitle}
       </h2>
       <p className="mt-2 text-mini text-ink-300">{t.faqSubtitle}</p>
-      <div className="mt-6 divide-y divide-ink-800 overflow-hidden rounded-panel border border-ink-800 bg-ink-900/60">
-        {t.faq.map((item) => (
-          <details key={item.q} className="group">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 text-body font-semibold text-ink-100 transition-colors hover:bg-ink-800/40 [&::-webkit-details-marker]:hidden">
-              <span className="text-pretty">{item.q}</span>
-              <ChevronDown className="size-4 shrink-0 text-ink-400 transition-transform duration-200 group-open:rotate-180" />
-            </summary>
-            <p className="px-5 pb-5 text-mini leading-relaxed text-ink-300 text-pretty">{item.a}</p>
-          </details>
-        ))}
+      <div
+        className={clsx(
+          'mt-6 divide-y divide-fg/[0.07] overflow-hidden rounded-[24px]',
+          SURFACE_CARD,
+        )}
+      >
+        {t.faq.map((item, idx) => {
+          const isOpen = openIndex === idx
+          return (
+            <div key={item.q}>
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => setOpenIndex(isOpen ? null : idx)}
+                className="flex w-full items-center justify-between gap-4 px-5 py-4 text-start text-body font-semibold text-ink-100 transition-colors hover:bg-fg/[0.04]"
+              >
+                <span className="text-pretty">{item.q}</span>
+                <ChevronDown
+                  className={clsx(
+                    'size-4 shrink-0 text-ink-400 transition-transform duration-200',
+                    isOpen && 'rotate-180 text-ink-100',
+                  )}
+                />
+              </button>
+              <AnimatePresence initial={false}>
+                {isOpen && (
+                  <motion.div
+                    initial={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                    animate={reduced ? { opacity: 1 } : { opacity: 1, height: 'auto' }}
+                    exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                    transition={{ duration: 0.22, ease: EASE_OUT }}
+                    className="overflow-hidden"
+                  >
+                    <p className="px-5 pb-5 text-mini leading-relaxed text-ink-300 text-pretty">
+                      {item.a}
+                    </p>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )
+        })}
       </div>
     </section>
   )
 }
 
-/** Stylized, high-fidelity interactive showcase mockup of the desktop application */
-function DesktopAppShowcase() {
+type ShowcaseView = 'discover' | 'lyrics' | 'galaxy'
+
+const LYRIC_LINES = [
+  'غم میونِ دو تا چشمونِ قشنگت لونه کرده…',
+  'دلم از دستِ زمونه، دیگه دلگیر و بی‌قراره…',
+  'شبِ تاریک و سیاه، پر از ابرهای سفیده…',
+  'تو بیا که شبِ من، با تو مهتابی و روشنه…',
+]
+
+/** Interactive, 3D-tilting showcase of the redesigned pure-black Desktop App:
+ *  - Lowered macOS traffic lights & borderless rounded #0d0d0d content card
+ *  - Clickable Discover / Lyrics / Galaxy tabs with spring transitions
+ *  - Live playable floating Island Pill bottom player with synced lyrics! */
+function DesktopAppShowcase({ studioMode }: { studioMode: boolean }) {
   const m = useMessages()
-  const t = m.download
+  const reduced = useReducedMotion()
+  const navPillId = useId()
+  const [view, setView] = useState<ShowcaseView>('discover')
+  const [playing, setPlaying] = useState(true)
+  const [progress, setProgress] = useState(44)
+  const [lyricStep, setLyricStep] = useState(1)
+
+  useEffect(() => {
+    if (!playing || reduced) return
+    const timer = window.setInterval(() => {
+      setProgress((p) => (p >= 96 ? 12 : p + 2))
+      setLyricStep((s) => (s + 1) % LYRIC_LINES.length)
+    }, 2400)
+    return () => window.clearInterval(timer)
+  }, [playing, reduced])
+
+  const navItems: { id: ShowcaseView; label: string; icon: typeof Orbit }[] = [
+    { id: 'discover', label: m.easter.showcaseTabs.discover, icon: Orbit },
+    { id: 'lyrics', label: m.easter.showcaseTabs.lyrics, icon: Mic2 },
+    { id: 'galaxy', label: m.easter.showcaseTabs.galaxy, icon: Disc3 },
+  ]
+
+  const togglePlay = () => {
+    setPlaying((p) => {
+      const next = !p
+      playVinylTick(next)
+      return next
+    })
+  }
 
   return (
-    <div className="relative mx-auto w-full max-w-3xl select-none">
-      {/* Ambient background glow behind window */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -inset-3 -z-10 rounded-[2.5rem] bg-gradient-to-b from-lime-flash/15 via-lime-flash/5 to-transparent blur-2xl"
-      />
-
-      {/* Main Window Frame */}
-      <div className="overflow-hidden rounded-panel border border-ink-750 bg-shell shadow-[0_25px_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl transition duration-300">
-        {/* Titlebar */}
+    <div className="relative mx-auto w-full max-w-4xl select-none">
+      {/* Subtle rim glow only when Studio Mode is active */}
+      {studioMode && (
         <div
-          dir="ltr"
-          className="flex h-11 items-center justify-between border-b border-ink-800/80 bg-black/40 px-4"
-        >
-          {/* macOS Traffic Lights */}
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-3 -z-10 rounded-[2.2rem] blur-2xl"
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 25%, color-mix(in srgb, var(--signal, var(--color-lime-flash)) 10%, transparent), transparent 68%)',
+          }}
+        />
+      )}
+
+      <TiltSpotlightCard
+        maxTilt={1.5}
+        className="overflow-hidden rounded-[24px] border border-fg/[0.11] bg-shell shadow-[0_24px_70px_color-mix(in_oklab,var(--color-shade)_42%,transparent),inset_0_1px_0_rgba(255,255,255,0.07)]"
+      >
+        {/* Titlebar — matches DesktopTitleBar with lowered macOS dots */}
+        <div dir="ltr" className="flex h-11 items-center justify-between px-4">
           <div className="flex items-center gap-2">
-            <span className="size-3 rounded-full bg-[#ff5f56]/90 shadow-sm" />
-            <span className="size-3 rounded-full bg-[#ffbd2e]/90 shadow-sm" />
-            <span className="size-3 rounded-full bg-[#27c93f]/90 shadow-sm" />
+            <span className="size-3 rounded-full bg-[#ff5f56]/90" />
+            <span className="size-3 rounded-full bg-[#ffbd2e]/90" />
+            <span className="size-3 rounded-full bg-[#27c93f]/90" />
           </div>
 
-          {/* Centered Mock Search Bar */}
-          <div className="flex h-7 w-full max-w-sm items-center justify-between gap-2 rounded-ctl border border-ink-750 bg-ink-800/40 px-2.5 text-micro text-ink-400">
+          {/* Centered frosted pill search trigger */}
+          <div className="flex h-7 w-full max-w-xs items-center justify-between gap-2 rounded-full border border-fg/[0.08] bg-fg/[0.04] px-3 text-[11px] text-ink-400">
             <div className="flex items-center gap-1.5 truncate">
               <Search className="size-3 text-ink-400" />
               <span className="truncate">{m.palette.placeholder}</span>
             </div>
-            <kbd className="shrink-0 rounded bg-ink-700/60 px-1.5 py-0.5 font-mono text-[10px] text-ink-300">
+            <kbd className="shrink-0 rounded bg-fg/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-ink-300">
               ⌘K
             </kbd>
           </div>
 
-          {/* Window Meta Indicator */}
-          <div className="hidden items-center gap-2 sm:flex">
-            <span className="inline-flex items-center gap-1 rounded-full border border-lime-flash/30 bg-lime-flash/10 px-2 py-0.5 text-[10px] font-semibold text-lime-flash">
-              <span className="size-1.5 rounded-full bg-lime-flash animate-pulse" />
-              320 kbps MP3
+          <div className="hidden items-center gap-1.5 sm:flex">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.1] bg-fg/[0.04] px-2.5 py-0.5 text-[10px] font-medium text-ink-300">
+              <span
+                className="size-1.5 rounded-full"
+                style={{ background: 'var(--signal, var(--color-lime-flash))' }}
+              />
+              320 kbps
             </span>
           </div>
         </div>
 
-        {/* Window Interior */}
-        <div className="flex flex-col sm:flex-row">
-          {/* Mini Sidebar */}
-          <aside className="hidden w-44 shrink-0 border-e border-ink-800/80 bg-shell/90 p-3 sm:flex sm:flex-col sm:justify-between">
+        {/* Window Interior — Sidebar + Borderless Floating Rounded Content Card */}
+        <div className="flex flex-col px-2.5 pb-2.5 sm:flex-row sm:gap-2">
+          {/* Borderless Desktop Sidebar */}
+          <aside className="hidden w-44 shrink-0 flex-col justify-between px-1.5 py-2 sm:flex">
             <div className="space-y-4">
-              <div className="flex items-center gap-2 px-2 pt-1">
-                <span className="grid size-6 place-items-center rounded-ctl bg-lime-flash text-lime-ink">
-                  <AudioLines className="size-3.5" strokeWidth={2.5} />
-                </span>
+              <div className="flex items-center gap-2 px-2">
+                <BrandEmblem size="sm" studioMode={playing || studioMode} />
                 <span className="font-display text-mini font-bold text-ink-100">{m.app.name}</span>
               </div>
 
-              {/* Navigation Items */}
               <nav className="space-y-1 text-mini">
-                <div className="flex items-center gap-2.5 rounded-ctl px-2.5 py-1.5 text-ink-400 transition hover:bg-fg/[0.04] hover:text-ink-200">
-                  <Search className="size-4" />
-                  <span>{m.desktopNav.search}</span>
+                {navItems.map((item) => {
+                  const Icon = item.icon
+                  const active = view === item.id
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setView(item.id)
+                        playNote(item.id === 'discover' ? 0 : item.id === 'lyrics' ? 2 : 4, 0.024)
+                      }}
+                      className={clsx(
+                        'relative flex w-full items-center gap-2.5 rounded-full px-3 py-2 text-start transition-colors',
+                        active ? 'font-semibold text-ink-100' : 'text-ink-400 hover:text-ink-200',
+                      )}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId={navPillId}
+                          transition={reduced ? { duration: 0.01 } : SPRING_SNAPPY}
+                          className="absolute inset-0 rounded-full border border-fg/[0.1] bg-fg/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]"
+                        />
+                      )}
+                      <Icon
+                        className="relative z-10 size-3.5"
+                        style={
+                          active ? { color: 'var(--signal, var(--color-lime-flash))' } : undefined
+                        }
+                      />
+                      <span className="relative z-10">{item.label}</span>
+                    </button>
+                  )
+                })}
+
+                <div className="flex items-center gap-2.5 rounded-full px-3 py-2 text-ink-500">
+                  <FolderDown className="size-3.5" />
+                  <span>{m.desktopNav.downloads}</span>
                 </div>
-                <div className="flex items-center justify-between rounded-ctl px-2.5 py-1.5 text-ink-400 transition hover:bg-fg/[0.04] hover:text-ink-200">
-                  <div className="flex items-center gap-2.5">
-                    <FolderDown className="size-4" />
-                    <span>{m.desktopNav.downloads}</span>
-                  </div>
-                  <span className="rounded-full bg-lime-flash/20 px-1.5 py-0.2 font-mono text-[10px] font-bold text-lime-flash">
-                    3
-                  </span>
-                </div>
-                <div className="flex items-center gap-2.5 rounded-ctl bg-ink-800/80 px-2.5 py-1.5 font-semibold text-lime-flash">
-                  <ListMusic className="size-4" />
+                <div className="flex items-center gap-2.5 rounded-full px-3 py-2 text-ink-500">
+                  <ListMusic className="size-3.5" />
                   <span>{m.desktopNav.library}</span>
                 </div>
-                <div className="flex items-center gap-2.5 rounded-ctl px-2.5 py-1.5 text-ink-400 transition hover:bg-fg/[0.04] hover:text-ink-200">
-                  <Settings className="size-4" />
+                <div className="flex items-center gap-2.5 rounded-full px-3 py-2 text-ink-500">
+                  <Settings className="size-3.5" />
                   <span>{m.desktopNav.settings}</span>
                 </div>
               </nav>
             </div>
 
-            {/* Folder location indicator */}
             <div
               dir="ltr"
-              className="mt-6 rounded-ctl border border-ink-800/60 bg-ink-900/60 p-2 text-[11px] text-ink-400"
+              className="mt-4 rounded-[14px] border border-fg/[0.07] bg-fg/[0.03] px-2.5 py-2 text-[10px] text-ink-400"
             >
-              <div className="flex items-center gap-1.5 text-ink-300">
-                <HardDrive className="size-3 text-lime-flash" />
-                <span className="font-medium">Music Directory</span>
+              <div className="flex items-center gap-1.5 text-ink-200">
+                <HardDrive
+                  className="size-3"
+                  style={{ color: 'var(--signal, var(--color-lime-flash))' }}
+                />
+                <span className="font-medium">Local Library</span>
               </div>
-              <p className="mt-0.5 truncate font-mono text-[10px] text-ink-400">~/Music/Unstream</p>
+              <p className="mt-0.5 truncate font-mono text-ink-500">~/Music/Unstream</p>
             </div>
           </aside>
 
-          {/* Main Showcase Panel */}
-          <div className="min-w-0 flex-1 p-4 sm:p-5">
-            {/* Now Playing / Active Track Card */}
-            <div className="relative overflow-hidden rounded-btn border border-ink-800 bg-gradient-to-br from-ink-850 via-ink-900 to-ink-950 p-4">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  {/* Album Cover Mock */}
-                  <div className="relative size-14 shrink-0 overflow-hidden rounded-ctl border border-fg/10 bg-gradient-to-tr from-lime-900/60 via-emerald-800/40 to-ink-800 shadow-md">
-                    <div className="absolute inset-0 grid place-items-center text-lime-flash/80">
-                      <Music className="size-6" />
-                    </div>
-                    <span className="absolute bottom-1 end-1 grid size-3.5 place-items-center rounded-full bg-lime-flash text-lime-ink">
-                      <Play className="size-2 fill-current" />
-                    </span>
-                  </div>
+          {/* Rounded #0d0d0d Main Desktop Content Card */}
+          <div className="relative min-w-0 flex-1 overflow-hidden rounded-[18px] border border-fg/[0.07] bg-ink-900/95 p-4 sm:p-5">
+            {/* Mobile view switcher pills inside showcase */}
+            <div className="mb-3 flex items-center gap-1 rounded-full border border-fg/[0.08] bg-fg/[0.04] p-1 sm:hidden">
+              {navItems.map((item) => {
+                const active = view === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setView(item.id)}
+                    className={clsx(
+                      'flex-1 rounded-full py-1 text-[11px] font-semibold transition',
+                      active ? 'bg-fg/[0.14] text-ink-100' : 'text-ink-400',
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                )
+              })}
+            </div>
 
-                  {/* Track Info */}
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded bg-lime-flash/15 px-1.5 py-0.5 text-[10px] font-bold text-lime-flash">
-                        {t.previewNowPlaying}
-                      </span>
-                      <span className="font-mono text-[11px] text-ink-400">03:42</span>
-                    </div>
-                    <h3 className="mt-1 truncate font-display text-body font-bold text-ink-100">
-                      Gole Yakh (گل یخ)
-                    </h3>
-                    <p className="truncate text-mini text-ink-400">Kourosh Yaghmaei</p>
-                  </div>
-                </div>
-
-                {/* Animated EQ Audio Visualizer */}
-                <div className="flex items-center gap-1 shrink-0">
-                  {[40, 75, 100, 60, 90, 45, 80, 50, 95, 30].map((h, idx) => (
-                    <span
-                      key={idx}
-                      style={{ height: `${h * 0.26}px`, animationDelay: `${idx * 80}ms` }}
-                      className="w-1 rounded-full bg-lime-flash/90 animate-eq"
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* Synchronized Lyrics Live Preview */}
-              <div className="mt-4 rounded-ctl border border-ink-800/80 bg-black/40 p-3.5">
-                <div className="flex items-center justify-between text-micro text-ink-400">
-                  <span className="flex items-center gap-1.5 font-medium text-lime-flash">
-                    <Mic2 className="size-3" />
-                    {t.previewLyricsPreview}
-                  </span>
-                  <span className="font-mono text-[10px] text-ink-400">LRC Synchronized</span>
-                </div>
-
-                <div className="mt-2.5 space-y-1.5 text-mini">
-                  <p className="text-ink-400 opacity-60">غم میونِ دو تا چشمونِ قشنگت لونه کرده…</p>
-                  <p className="rounded-ctl bg-lime-flash/10 px-2.5 py-1 font-semibold text-lime-flash shadow-sm">
-                    دلم از دستِ زمونه، دیگه دلگیر و بی‌قراره…
-                  </p>
-                  <p className="text-ink-400 opacity-80">شبِ تاریک و سیاه، پر از ابرهای سفیده…</p>
-                </div>
-              </div>
-
-              {/* Completed Downloads Shelf */}
-              <div className="mt-4">
-                <div className="flex items-center justify-between text-micro text-ink-400">
-                  <span className="font-medium text-ink-300">{m.desktopNav.completed}</span>
-                  <span className="font-mono text-[10px] text-ink-400">Tagged & Saved</span>
-                </div>
-
-                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {[
-                    { title: 'Random Access Memories', artist: 'Daft Punk' },
-                    { title: 'In Rainbows', artist: 'Radiohead' },
-                    { title: 'To Pimp A Butterfly', artist: 'Kendrick Lamar' },
-                  ].map((item, i) => (
+            {/* Interactive View Area */}
+            <div className="min-h-[255px]">
+              <AnimatePresence mode="wait" initial={false}>
+                {view === 'discover' && (
+                  <motion.div
+                    key="discover"
+                    initial={reduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                    transition={{ duration: 0.2, ease: EASE_OUT }}
+                    className="relative"
+                  >
+                    {/* Dithered signal wave header */}
                     <div
-                      key={i}
-                      className="flex items-center gap-2.5 rounded-ctl border border-ink-800/80 bg-ink-900/60 p-2 transition hover:border-ink-700"
-                    >
-                      <div className="grid size-7 shrink-0 place-items-center rounded-ctl bg-ink-800 text-ink-400">
-                        <Check className="size-3.5 text-lime-flash" />
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-2 inset-x-0 h-20 opacity-20"
+                      style={{
+                        background: 'var(--color-fg)',
+                        WebkitMaskImage: `url(${signalWaveUrl})`,
+                        maskImage: `url(${signalWaveUrl})`,
+                        WebkitMaskRepeat: 'no-repeat',
+                        maskRepeat: 'no-repeat',
+                        WebkitMaskPosition: 'center',
+                        maskPosition: 'center',
+                        WebkitMaskSize: 'contain',
+                        maskSize: 'contain',
+                      }}
+                    />
+
+                    <div className="relative z-10 flex items-center justify-between">
+                      <h3 className="font-display text-lg font-bold text-ink-100">
+                        {m.easter.showcaseTabs.discover}
+                      </h3>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-fg/[0.08] bg-fg/[0.04] px-2.5 py-0.5 text-[10px] font-medium text-ink-300">
+                        <span
+                          className="size-1.5 rounded-full"
+                          style={{ background: 'var(--signal, var(--color-lime-flash))' }}
+                        />
+                        For You
+                      </span>
+                    </div>
+
+                    {/* Two Daily Picks — matte obsidian cards with vinyl peek */}
+                    <div className="relative z-10 mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {[
+                        {
+                          title: 'Gole Yakh',
+                          artist: 'Kourosh Yaghmaei',
+                          meta: 'Psychedelic Rock · 1973',
+                          sleeve: '#181c14',
+                          accent: '#c8f24f',
+                        },
+                        {
+                          title: 'In Rainbows',
+                          artist: 'Radiohead',
+                          meta: 'Alternative · 2007',
+                          sleeve: '#1e1612',
+                          accent: '#e08b5a',
+                        },
+                      ].map((pick) => (
+                        <div
+                          key={pick.title}
+                          dir="ltr"
+                          className="group/pick flex items-center justify-between gap-3 rounded-[16px] border border-fg/[0.08] bg-fg/[0.03] p-3.5 transition hover:border-fg/[0.15] hover:bg-fg/[0.045]"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[10px] text-ink-400">{pick.meta}</p>
+                            <p className="mt-0.5 truncate font-display text-sm font-bold text-ink-100">
+                              {pick.title}
+                            </p>
+                            <p className="truncate text-[11px] text-ink-400">{pick.artist}</p>
+                          </div>
+                          <div className="relative size-14 shrink-0">
+                            <span
+                              style={{ background: pick.sleeve }}
+                              className="absolute inset-y-1 end-0 size-12 rounded-full border border-white/15 transition-transform duration-300 group-hover/pick:translate-x-2.5"
+                            />
+                            <span
+                              style={{ background: pick.sleeve }}
+                              className="relative z-10 grid size-14 place-items-center rounded-[11px] border border-white/12 shadow-md"
+                            >
+                              <span
+                                className="grid size-6 place-items-center rounded-full border"
+                                style={{
+                                  borderColor: `color-mix(in srgb, ${pick.accent} 45%, transparent)`,
+                                }}
+                              >
+                                <span
+                                  className="size-1.5 rounded-full"
+                                  style={{ background: pick.accent }}
+                                />
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Fortnightly 5-album strip with distinct muted editorial covers */}
+                    <div className="mt-3.5 grid grid-cols-3 gap-2 sm:grid-cols-5" dir="ltr">
+                      {[
+                        {
+                          title: 'Random Access…',
+                          artist: 'Daft Punk',
+                          bg: '#191712',
+                          mark: '#d9b85b',
+                          mono: 'RAM',
+                        },
+                        {
+                          title: 'Kind of Blue',
+                          artist: 'Miles Davis',
+                          bg: '#121821',
+                          mark: '#6c9cd9',
+                          mono: 'KOB',
+                        },
+                        {
+                          title: 'Blonde',
+                          artist: 'Frank Ocean',
+                          bg: '#151b16',
+                          mark: '#8ec497',
+                          mono: 'BLD',
+                        },
+                        {
+                          title: 'Mezzanine',
+                          artist: 'Massive Attack',
+                          bg: '#18181a',
+                          mark: '#b4b4bc',
+                          mono: 'MZN',
+                        },
+                        {
+                          title: 'OK Computer',
+                          artist: 'Radiohead',
+                          bg: '#151a1d',
+                          mark: '#84b5c4',
+                          mono: 'OKC',
+                        },
+                      ].map((alb, i) => (
+                        <div
+                          key={alb.title}
+                          className={clsx(
+                            'rounded-[12px] border border-fg/[0.07] bg-fg/[0.025] p-2 transition hover:border-fg/[0.15]',
+                            i >= 3 && 'hidden sm:block',
+                          )}
+                        >
+                          <div
+                            style={{ background: alb.bg }}
+                            className="relative flex aspect-square flex-col justify-between overflow-hidden rounded-[8px] border border-white/[0.08] p-2"
+                          >
+                            <span
+                              className="size-2 rounded-full"
+                              style={{ background: alb.mark }}
+                            />
+                            <span className="font-mono text-[9px] font-bold tracking-widest text-white/55">
+                              {alb.mono}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 truncate text-[10px] font-semibold text-ink-200">
+                            {alb.title}
+                          </p>
+                          <p className="truncate text-[9px] text-ink-500">{alb.artist}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+
+                {view === 'lyrics' && (
+                  <motion.div
+                    key="lyrics"
+                    initial={reduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                    transition={{ duration: 0.2, ease: EASE_OUT }}
+                    className="grid grid-cols-1 items-center gap-4 py-2 sm:grid-cols-[150px_1fr]"
+                  >
+                    {/* Split-screen vinyl art */}
+                    <div className="mx-auto flex flex-col items-center">
+                      <div className="relative size-28 sm:size-32">
+                        <span
+                          className={clsx(
+                            'absolute inset-y-2 -end-4 size-24 rounded-full border border-white/15 bg-ink-950 shadow-xl sm:size-28',
+                            !reduced && playing && 'animate-[spin_8s_linear_infinite]',
+                          )}
+                        />
+                        <div className="relative z-10 grid size-full place-items-center rounded-[18px] border border-fg/[0.12] bg-ink-950 shadow-xl">
+                          <Music
+                            className="size-9"
+                            style={{ color: 'var(--signal, var(--color-lime-flash))' }}
+                          />
+                        </div>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[11px] font-semibold text-ink-200">
-                          {item.title}
-                        </p>
-                        <p className="truncate text-[10px] text-ink-400">{item.artist}</p>
+                      <p dir="ltr" className="mt-3 text-xs font-bold text-ink-100">
+                        Gole Yakh
+                      </p>
+                      <p dir="ltr" className="text-[10px] text-ink-400">
+                        Kourosh Yaghmaei
+                      </p>
+                    </div>
+
+                    {/* Depth-blurred live synced lyrics */}
+                    <div className="space-y-2.5 text-start">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-ink-400">
+                        <Mic2
+                          className="size-3"
+                          style={{ color: 'var(--signal, var(--color-lime-flash))' }}
+                        />
+                        LRC Synchronized
+                      </span>
+                      <div className="space-y-2">
+                        {LYRIC_LINES.map((line, idx) => {
+                          const active = idx === lyricStep
+                          const dist = Math.abs(idx - lyricStep)
+                          return (
+                            <p
+                              key={line}
+                              dir="rtl"
+                              onClick={() => setLyricStep(idx)}
+                              style={{
+                                opacity: active ? 1 : dist === 1 ? 0.5 : 0.22,
+                                filter: active
+                                  ? 'blur(0px)'
+                                  : dist === 1
+                                    ? 'blur(0.4px)'
+                                    : 'blur(1.2px)',
+                                transform: active ? 'scale(1.02)' : 'scale(1)',
+                              }}
+                              className={clsx(
+                                'cursor-pointer rounded-[10px] px-2.5 py-1 text-mini transition-all duration-300',
+                                active
+                                  ? 'bg-fg/[0.06] font-bold text-ink-100'
+                                  : 'font-medium text-ink-400 hover:opacity-80',
+                              )}
+                            >
+                              {line}
+                            </p>
+                          )
+                        })}
                       </div>
                     </div>
-                  ))}
+                  </motion.div>
+                )}
+
+                {view === 'galaxy' && (
+                  <motion.div
+                    key="galaxy"
+                    initial={reduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                    transition={{ duration: 0.2, ease: EASE_OUT }}
+                    className="relative h-[245px] overflow-hidden rounded-[14px] border border-fg/[0.07] bg-ink-950/60"
+                  >
+                    <svg
+                      viewBox="0 0 100 100"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                      className="absolute inset-0 size-full"
+                    >
+                      <path
+                        d="M50 48 Q34 26 22 34"
+                        fill="none"
+                        stroke="rgba(255,255,255,0.16)"
+                        strokeWidth="1.5"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <path
+                        d="M50 48 Q66 28 79 34"
+                        fill="none"
+                        stroke="rgba(200,242,79,0.38)"
+                        strokeWidth="2"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <path
+                        d="M50 48 Q38 72 28 76"
+                        fill="none"
+                        stroke="rgba(255,255,255,0.14)"
+                        strokeWidth="1.4"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <path
+                        d="M50 48 Q65 72 74 74"
+                        fill="none"
+                        stroke="rgba(255,255,255,0.14)"
+                        strokeWidth="1.4"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </svg>
+                    {[
+                      { name: 'Kourosh Yaghmaei', plays: '18', x: '50%', y: '48%', main: true },
+                      { name: 'Radiohead', plays: '12', x: '22%', y: '34%', main: false },
+                      { name: 'Daft Punk', plays: '14', x: '79%', y: '34%', main: false },
+                      { name: 'Miles Davis', plays: '9', x: '28%', y: '76%', main: false },
+                      { name: 'Frank Ocean', plays: '7', x: '74%', y: '74%', main: false },
+                    ].map((node) => (
+                      <div
+                        key={node.name}
+                        style={{ left: node.x, top: node.y }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1"
+                      >
+                        <span
+                          className={clsx(
+                            'grid place-items-center rounded-full border shadow-lg',
+                            node.main
+                              ? 'size-13 border-[color:var(--signal,var(--color-lime-flash))]/60 bg-ink-900'
+                              : 'size-10 border-fg/[0.15] bg-ink-900/90',
+                          )}
+                        >
+                          <Disc3
+                            className={clsx(
+                              node.main ? 'size-6' : 'size-4 text-ink-300',
+                              !reduced &&
+                                playing &&
+                                node.main &&
+                                'animate-[spin_7s_linear_infinite]',
+                            )}
+                            style={
+                              node.main
+                                ? { color: 'var(--signal, var(--color-lime-flash))' }
+                                : undefined
+                            }
+                          />
+                        </span>
+                        <span
+                          dir="ltr"
+                          className="rounded-full bg-ink-950/80 px-2 py-0.5 text-[10px] font-semibold text-ink-200 whitespace-nowrap"
+                        >
+                          {node.name}
+                        </span>
+                      </div>
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Interactive Floating Island Pill Bottom Player */}
+            <div
+              dir="ltr"
+              className="mt-4 flex items-center justify-between gap-3 rounded-full border border-fg/[0.1] bg-ink-950/90 px-3 py-2 shadow-[0_10px_28px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.08)]"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={clsx(
+                    'grid size-8 shrink-0 place-items-center rounded-full border border-fg/[0.16] bg-ink-950',
+                    !reduced && playing && 'animate-[spin_6s_linear_infinite]',
+                  )}
+                >
+                  <span
+                    className="size-2.5 rounded-full"
+                    style={{ background: 'var(--signal, var(--color-lime-flash))' }}
+                  />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-ink-100 leading-tight">
+                    Gole Yakh (گل یخ)
+                  </p>
+                  <p className="truncate text-[10px] text-ink-400 leading-tight">
+                    Kourosh Yaghmaei
+                  </p>
                 </div>
+              </div>
+
+              {/* Center transport + interactive progress beam */}
+              <div className="flex flex-1 max-w-[230px] flex-col items-center gap-1">
+                <div className="flex items-center gap-3 text-ink-300">
+                  <SkipBack className="size-3.5 opacity-60" />
+                  <button
+                    type="button"
+                    onClick={togglePlay}
+                    aria-label={playing ? 'Pause preview' : 'Play preview'}
+                    className="grid size-7 place-items-center rounded-full bg-lime-flash text-lime-ink transition hover:scale-105 active:scale-90"
+                  >
+                    {playing ? (
+                      <Pause className="size-3.5 fill-current" />
+                    ) : (
+                      <Play className="size-3.5 fill-current ms-0.5" />
+                    )}
+                  </button>
+                  <SkipForward className="size-3.5 opacity-60" />
+                </div>
+                <div className="hidden h-1 w-full overflow-hidden rounded-full bg-fg/[0.12] sm:block">
+                  <div
+                    className="h-full rounded-full transition-[width] duration-700 ease-out"
+                    style={{
+                      width: `${progress}%`,
+                      background: 'var(--signal, var(--color-lime-flash))',
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* Right live bars */}
+              <div className="hidden items-end gap-[2px] h-3.5 pe-1 sm:flex">
+                {[45, 95, 60, 100, 50].map((h, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      height: `${playing ? h : 28}%`,
+                      animationDelay: `${i * 110}ms`,
+                      background:
+                        i === 2 ? 'var(--signal, var(--color-lime-flash))' : 'var(--color-ink-300)',
+                    }}
+                    className={clsx(
+                      'w-[2px] rounded-full transition-[height] duration-300',
+                      playing && 'animate-eq',
+                    )}
+                  />
+                ))}
               </div>
             </div>
           </div>
         </div>
-      </div>
+      </TiltSpotlightCard>
+
+      <p className="mt-3 text-center text-micro text-ink-400">{m.easter.showcaseClickHint}</p>
     </div>
   )
 }
@@ -432,22 +915,48 @@ function Shell() {
   const m = useMessages()
   const t = m.download
   const { Back } = useDirectional()
+  const { push } = useToast()
   const { release, failed, loading, reload, pick } = useRelease()
   const [detectedOs] = useState<OS>(detectOS)
   const [arm] = useState<boolean | null>(detectArm)
   const [selectedVariant, setSelectedVariant] = useState<string | null>(null)
+  const [studioMode, setStudioMode] = useState(false)
+  const [burstId, setBurstId] = useState(0)
   const local = isLocal()
+
+  const toggleStudio = useCallback(() => {
+    const next = !studioMode
+    setStudioMode(next)
+    if (next) {
+      setBurstId((n) => n + 1)
+      push(m.easter.studioUnlocked, 'success')
+    } else {
+      push(m.easter.studioOff, 'info')
+    }
+  }, [studioMode, m.easter.studioOff, m.easter.studioUnlocked, push])
+
+  const handleSecret = useCallback(
+    (source: 'konami' | 'word') => {
+      setStudioMode(true)
+      setBurstId((n) => n + 1)
+      push(source === 'konami' ? m.easter.konamiUnlocked : m.easter.studioUnlocked, 'success')
+    },
+    [m.easter.konamiUnlocked, m.easter.studioUnlocked, push],
+  )
+
+  useSecretCode(handleSecret)
 
   const files = release ? filesFor(release.version) : null
 
-  /** Check if a specific release asset is published in the active release */
-  const hasAsset = (fileName: string) => {
-    if (!release) return true
-    if (!release.live) return true
-    return release.assets.some((a) => a.name === fileName)
-  }
+  const hasAsset = useCallback(
+    (fileName: string) => {
+      if (!release) return true
+      if (!release.live) return true
+      return release.assets.some((a) => a.name === fileName)
+    },
+    [release],
+  )
 
-  /** Variants available for visitor's detected OS */
   const osVariants = useMemo(() => {
     if (!files) return []
     if (detectedOs === 'mac') {
@@ -524,9 +1033,8 @@ function Shell() {
         available: hasAsset(files.linArmApp),
       },
     ]
-  }, [files, detectedOs, t, release])
+  }, [files, detectedOs, t, hasAsset])
 
-  /** Determine default variant based on ARM detection */
   const activeVariant = useMemo(() => {
     if (selectedVariant) {
       const match = osVariants.find((v) => v.id === selectedVariant)
@@ -550,25 +1058,19 @@ function Shell() {
   const activeDownloadUrl = activeVariant?.file ? pick(activeVariant.file) : null
   const isAvailable = activeVariant?.available ?? false
 
-  /** All platforms configuration for matrix */
   const allPlatforms = useMemo(() => {
     if (!files) return []
     return [
       {
         id: 'mac' as const,
         name: t.mac,
-        icon: Apple,
+        icon: AppleIcon,
         archs: [
           {
             title: t.appleSilicon,
             subtitle: 'Apple Silicon (M1/M2/M3/M4)',
             links: [
-              {
-                label: '.dmg',
-                name: files.macArm,
-                ext: 'DMG',
-                available: hasAsset(files.macArm),
-              },
+              { label: '.dmg', name: files.macArm, ext: 'DMG', available: hasAsset(files.macArm) },
             ],
           },
           {
@@ -588,7 +1090,7 @@ function Shell() {
       {
         id: 'windows' as const,
         name: t.windows,
-        icon: Grid2x2,
+        icon: WindowsIcon,
         archs: [
           {
             title: t.bit64,
@@ -631,7 +1133,7 @@ function Shell() {
       {
         id: 'linux' as const,
         name: t.linux,
-        icon: Terminal,
+        icon: LinuxIcon,
         archs: [
           {
             title: t.bit64,
@@ -672,94 +1174,139 @@ function Shell() {
         ],
       },
     ]
-  }, [files, t, release])
+  }, [files, t, hasAsset])
 
   const PrimaryIcon = OS_ICONS[detectedOs]
   const detectedOsName = { mac: t.mac, windows: t.windows, linux: t.linux }[detectedOs]
 
+  const features = [
+    { icon: ShieldCheck, title: t.featureLocalTitle, desc: t.featureLocalDesc },
+    { icon: Zap, title: t.featureAudioTitle, desc: t.featureAudioDesc },
+    { icon: Music, title: t.featureLyricsTitle, desc: t.featureLyricsDesc },
+    { icon: FolderOpen, title: t.featurePlayerTitle, desc: t.featurePlayerDesc },
+  ]
+
   return (
     <div className="safe-x relative flex min-h-screen flex-col overflow-x-hidden bg-ink-950 text-ink-100">
-      {/* Background ambient lighting glow */}
+      {/* Subtle architectural dithered acoustic wave */}
       <div
-        className="pointer-events-none absolute -top-40 left-1/2 -translate-x-1/2 h-[500px] w-[90vw] max-w-[56rem] rounded-full bg-[radial-gradient(ellipse_at_top,color-mix(in_oklab,var(--color-lime-flash)_11%,transparent),transparent_70%)] blur-2xl"
         aria-hidden="true"
-      />
+        className="pointer-events-none absolute inset-x-0 top-0 h-[400px] overflow-hidden"
+      >
+        {studioMode && (
+          <div
+            className="absolute -top-36 left-1/2 h-[340px] w-[min(86vw,50rem)] -translate-x-1/2 rounded-full blur-3xl transition-opacity duration-700"
+            style={{
+              background:
+                'radial-gradient(ellipse at top, color-mix(in srgb, var(--signal, var(--color-lime-flash)) 10%, transparent), transparent 68%)',
+            }}
+          />
+        )}
+        <div
+          className="absolute top-16 left-1/2 h-[220px] w-[min(94vw,54rem)] -translate-x-1/2 transition-opacity duration-700"
+          style={{
+            opacity: studioMode ? 0.24 : 0.1,
+            background: studioMode ? 'var(--signal, var(--color-lime-flash))' : 'var(--color-fg)',
+            WebkitMaskImage: `url(${signalWaveUrl})`,
+            maskImage: `url(${signalWaveUrl})`,
+            WebkitMaskRepeat: 'no-repeat',
+            maskRepeat: 'no-repeat',
+            WebkitMaskPosition: 'center',
+            maskPosition: 'center',
+            WebkitMaskSize: 'contain',
+            maskSize: 'contain',
+          }}
+        />
+      </div>
 
       <div className="relative z-10 flex-1">
-        {/* Navigation Header */}
-        <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-5 pt-[calc(1.5rem+var(--safe-top))] pb-4 select-none">
-          <a
-            href="/"
-            aria-label={m.app.home}
-            className="group flex items-center gap-2.5 rounded-ctl transition"
-          >
-            <span className="grid size-8 place-items-center rounded-ctl bg-lime-flash text-lime-ink transition duration-200 group-active:scale-95 shadow-sm shadow-lime-flash/25">
-              <AudioLines className="size-4.5" strokeWidth={2.25} />
-            </span>
-            <span className="font-display text-lg font-semibold tracking-tight transition-colors duration-200 group-hover:text-lime-flash">
-              {m.app.name}
-            </span>
-          </a>
+        {/* Floating Matte Pill Header */}
+        <header className="mx-auto w-full max-w-5xl px-4 pt-[calc(1rem+var(--safe-top))] sm:px-5 sm:pt-[calc(1.35rem+var(--safe-top))] select-none">
+          <div className="flex items-center justify-between gap-2 rounded-full border border-fg/[0.09] bg-ink-900/90 p-1.5 ps-2 pe-2 shadow-[0_8px_24px_color-mix(in_oklab,var(--color-shade)_22%,transparent),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl">
+            <div className="flex items-center gap-2.5">
+              <BrandEmblem
+                studioMode={studioMode}
+                onToggleStudio={toggleStudio}
+                className="cursor-pointer hover:scale-105 active:scale-95"
+              />
+              <a
+                href="/"
+                aria-label={m.app.home}
+                className="font-display text-[16px] font-semibold tracking-tight text-ink-100 transition hover:text-ink-200"
+              >
+                {m.app.name}
+              </a>
+            </div>
 
-          <div className="flex items-center gap-3">
-            <a
-              href="/"
-              className="group hidden items-center gap-1.5 rounded-ctl px-2.5 py-1.5 text-mini font-medium text-ink-300 transition hover:bg-ink-800 hover:text-ink-100 active:scale-[0.98] sm:inline-flex"
-            >
-              <Back className="size-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
-              {t.backHome}
-            </a>
-            <div className="h-4 w-px bg-ink-800 hidden sm:block" />
-            <LanguagePicker />
-            <a
-              href={RELEASES_URL}
-              target="_blank"
-              rel="noreferrer"
-              title="GitHub Releases"
-              className="grid size-8 place-items-center rounded-ctl border border-ink-800 bg-ink-900/80 text-ink-300 transition hover:border-ink-700 hover:text-ink-100"
-            >
-              <ExternalLink className="size-3.5" />
-            </a>
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <a
+                href="/"
+                className="group hidden items-center gap-1.5 rounded-full px-3 py-1.5 text-mini font-medium text-ink-300 transition hover:bg-fg/[0.07] hover:text-ink-100 active:scale-[0.98] sm:inline-flex"
+              >
+                <Back className="size-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                {t.backHome}
+              </a>
+              <PalettePicker compact className="hidden md:flex" />
+              <ThemePicker compact className="hidden sm:flex" />
+              <LanguagePicker compact />
+              <a
+                href={RELEASES_URL}
+                target="_blank"
+                rel="noreferrer"
+                title="GitHub Releases"
+                className="grid size-8 place-items-center rounded-full border border-fg/[0.09] bg-fg/[0.04] text-ink-300 transition hover:border-fg/[0.18] hover:bg-fg/[0.09] hover:text-ink-100"
+              >
+                <ExternalLink className="size-3.5" />
+              </a>
+            </div>
           </div>
         </header>
 
         {/* Main Content Area */}
-        <main className="mx-auto w-full max-w-4xl px-5 pt-4 pb-20">
+        <main className="mx-auto w-full max-w-4xl px-5 pt-6 pb-20">
           {/* Mobile Back Link */}
           <div className="mb-4 sm:hidden">
             <a
               href="/"
-              className="group inline-flex items-center gap-1.5 rounded-ctl px-2 py-1 text-mini font-medium text-ink-300 transition hover:text-ink-100"
+              className="group inline-flex items-center gap-1.5 rounded-full border border-fg/[0.08] bg-fg/[0.04] px-3 py-1 text-mini font-medium text-ink-300 transition hover:text-ink-100"
             >
-              <Back className="size-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
+              <Back className="size-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
               {t.backHome}
             </a>
           </div>
 
           {/* Hero Section */}
-          <section className="text-center pt-4 sm:pt-6 pb-2">
-            {/* Version & Eyebrow Pill */}
-            <div className="inline-flex items-center gap-2 rounded-full border border-lime-flash/30 bg-lime-flash/[0.08] px-3.5 py-1 text-mini font-semibold text-lime-flash animate-fade-up">
-              <Sparkles className="size-3.5" />
+          <section className="pt-4 pb-2 text-center sm:pt-8">
+            <div className="inline-flex animate-fade-up items-center gap-2 rounded-full border border-fg/[0.11] bg-fg/[0.045] px-3.5 py-1 text-mini font-semibold text-ink-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
+              <span
+                className="size-1.5 rounded-full animate-pulse"
+                style={{
+                  background: 'var(--signal, var(--color-lime-flash))',
+                  boxShadow:
+                    '0 0 8px color-mix(in srgb, var(--signal, var(--color-lime-flash)) 75%, transparent)',
+                }}
+              />
               <span>{t.eyebrow}</span>
-              <span className="size-1 rounded-full bg-lime-flash/60" />
-              <span dir="ltr">{release ? t.version(release.version) : t.latest}</span>
+              <span className="size-1 rounded-full bg-fg/25" />
+              <span dir="ltr" className="text-ink-300">
+                {release ? t.version(release.version) : t.latest}
+              </span>
             </div>
 
-            {/* Headline */}
-            <h1 className="mt-4 font-display text-[clamp(2.3rem,6.5vw,4rem)] font-bold tracking-tight leading-[1.12] text-balance text-ink-100 animate-fade-up [animation-delay:60ms]">
+            <h1 className="mt-5 animate-fade-up font-display text-[clamp(2.3rem,6.5vw,4.1rem)] font-bold leading-[1.12] tracking-tight text-balance text-ink-100 [animation-delay:60ms]">
               {t.heroTitle}
             </h1>
 
-            {/* Subtitle */}
-            <p className="mx-auto mt-4 max-w-2xl text-body leading-relaxed text-ink-300 text-pretty animate-fade-up [animation-delay:120ms]">
+            <p className="mx-auto mt-4 max-w-2xl animate-fade-up text-body leading-relaxed text-ink-300 text-pretty [animation-delay:120ms]">
               {t.heroSubtitle}
             </p>
 
-            {/* Localhost / local notice if running locally */}
             {local && (
-              <div className="mx-auto mt-4 inline-flex items-center gap-2 rounded-full border border-lime-flash/25 bg-lime-flash/[0.06] px-4 py-1.5 text-mini text-ink-200 animate-fade-up [animation-delay:150ms]">
-                <Check className="size-3.5 text-lime-flash shrink-0" />
+              <div className="mx-auto mt-4 inline-flex animate-fade-up items-center gap-2 rounded-full border border-fg/[0.1] bg-fg/[0.05] px-4 py-1.5 text-mini text-ink-200 [animation-delay:150ms]">
+                <Check
+                  className="size-3.5 shrink-0"
+                  style={{ color: 'var(--signal, var(--color-lime-flash))' }}
+                />
                 <span>{t.runningLocally}</span>
               </div>
             )}
@@ -768,21 +1315,24 @@ function Shell() {
           {/* Primary CTA Spotlight Card */}
           {loading && !release ? (
             <div
-              className="mx-auto mt-8 max-w-xl animate-pulse rounded-panel border border-ink-800 bg-ink-900/60 p-8 space-y-4"
+              className={clsx(
+                'mx-auto mt-8 max-w-xl animate-pulse space-y-4 rounded-[26px] p-8',
+                SURFACE_CARD,
+              )}
               aria-hidden="true"
             >
-              <div className="h-6 w-48 rounded bg-ink-800 mx-auto" />
-              <div className="h-14 w-full rounded-btn bg-ink-800" />
-              <div className="h-4 w-32 rounded bg-ink-800 mx-auto" />
+              <div className="mx-auto h-6 w-48 rounded-full bg-fg/[0.08]" />
+              <div className="h-14 w-full rounded-full bg-fg/[0.08]" />
+              <div className="mx-auto h-4 w-32 rounded-full bg-fg/[0.06]" />
             </div>
           ) : failed && !release ? (
-            <div className="mx-auto mt-8 max-w-xl rounded-panel border border-danger/25 bg-danger/10 p-6 text-center animate-fade-up">
+            <div className="mx-auto mt-8 max-w-xl animate-fade-up rounded-[24px] border border-danger/25 bg-danger/10 p-6 text-center">
               <p className="text-mini text-ink-100">{t.failed}</p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => void reload()}
-                  className="rounded-btn border border-ink-600 px-4 py-2 text-mini font-medium text-ink-100 transition hover:border-ink-400 active:scale-[0.98]"
+                  className="rounded-full border border-fg/[0.16] bg-fg/[0.05] px-4 py-2 text-mini font-medium text-ink-100 transition hover:bg-fg/[0.1] active:scale-[0.98]"
                 >
                   {t.retry}
                 </button>
@@ -790,7 +1340,7 @@ function Shell() {
                   href={RELEASES_URL}
                   target="_blank"
                   rel="noreferrer"
-                  className="rounded-btn bg-lime-flash px-4 py-2 text-mini font-bold text-ink-950 transition hover:bg-lime-soft active:scale-[0.98]"
+                  className="rounded-full bg-lime-flash px-4 py-2 text-mini font-semibold text-lime-ink transition hover:bg-lime-soft active:scale-[0.98]"
                 >
                   {t.viewAll}
                 </a>
@@ -801,17 +1351,24 @@ function Shell() {
               aria-label={t.title}
               className="mx-auto mt-8 max-w-xl animate-fade-up [animation-delay:180ms]"
             >
-              <div className="relative overflow-hidden rounded-panel border border-lime-flash/30 bg-gradient-to-b from-lime-flash/[0.09] via-ink-900/90 to-ink-900/95 p-6 sm:p-7 shadow-2xl shadow-shade/60 backdrop-blur-md">
-                {/* Platform detection badge */}
-                <div className="flex items-center justify-between gap-3 pb-5 border-b border-ink-800/80">
+              <TiltSpotlightCard
+                maxTilt={1.4}
+                className={clsx('overflow-hidden rounded-[24px] p-6 sm:p-7', SURFACE_CARD)}
+              >
+                {/* Platform detection header */}
+                <div className="flex items-center justify-between gap-3 border-b border-fg/[0.08] pb-5">
                   <div className="flex items-center gap-3">
-                    <span className="grid size-11 shrink-0 place-items-center rounded-ctl bg-lime-flash text-lime-ink">
-                      <PrimaryIcon className="size-5" strokeWidth={2.25} />
+                    <span className="grid size-11 shrink-0 place-items-center rounded-[14px] border border-fg/[0.12] bg-fg/[0.05] text-ink-100">
+                      <PrimaryIcon className="size-5" />
                     </span>
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="text-body font-bold text-ink-100">{detectedOsName}</span>
-                        <span className="rounded-full bg-lime-flash/20 px-2 py-0.5 text-micro font-semibold text-lime-flash">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-fg/[0.1] bg-fg/[0.05] px-2 py-0.5 text-micro font-semibold text-ink-200">
+                          <span
+                            className="size-1.5 rounded-full"
+                            style={{ background: 'var(--signal, var(--color-lime-flash))' }}
+                          />
                           {t.yourPlatform}
                         </span>
                       </div>
@@ -822,13 +1379,16 @@ function Shell() {
                   </div>
 
                   {release && (
-                    <span className="hidden sm:inline-block text-micro font-mono text-ink-400 bg-ink-800/60 px-2.5 py-1 rounded-ctl border border-ink-700/50">
+                    <span
+                      dir="ltr"
+                      className="hidden rounded-full border border-fg/[0.09] bg-fg/[0.04] px-3 py-1 font-mono text-micro text-ink-300 sm:inline-block"
+                    >
                       v{release.version}
                     </span>
                   )}
                 </div>
 
-                {/* Primary Download Button */}
+                {/* Primary Download Button — crisp white pill in mono dark */}
                 <div className="mt-5">
                   {isAvailable && activeDownloadUrl ? (
                     <a
@@ -838,11 +1398,11 @@ function Shell() {
                           ? t.downloadFor(activeVariant.file)
                           : t.downloadForPlatform(detectedOsName)
                       }
-                      className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-btn bg-lime-flash px-5 py-4 text-ink-950 font-bold transition duration-200 hover:bg-lime-soft active:scale-[0.99]"
+                      className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-[20px] bg-lime-flash px-5 py-4 font-bold text-lime-ink shadow-lg transition duration-200 hover:bg-lime-soft active:scale-[0.985]"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="grid size-9 shrink-0 place-items-center rounded-ctl bg-ink-950/10 transition-transform duration-200 group-hover:-translate-y-0.5">
-                          <Download className="size-5 text-ink-950" strokeWidth={2.5} />
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-black/10 transition-transform duration-200 group-hover:translate-y-0.5">
+                          <Download className="size-4.5" strokeWidth={2.4} />
                         </span>
                         <div className="min-w-0 text-start">
                           <div className="text-body font-bold leading-tight">
@@ -851,7 +1411,7 @@ function Shell() {
                           {activeVariant?.file && (
                             <div
                               dir="ltr"
-                              className="text-micro font-mono font-medium text-ink-950/75 truncate mt-0.5"
+                              className="mt-0.5 truncate font-mono text-micro font-medium opacity-70"
                             >
                               {activeVariant.file}
                             </div>
@@ -860,7 +1420,7 @@ function Shell() {
                       </div>
 
                       {activeVariant?.ext && (
-                        <span className="shrink-0 rounded-md bg-ink-950/15 px-2.5 py-1 text-mini font-mono font-semibold text-ink-950">
+                        <span className="shrink-0 rounded-full bg-black/10 px-3 py-1 font-mono text-mini font-semibold">
                           {activeVariant.ext}
                         </span>
                       )}
@@ -870,31 +1430,31 @@ function Shell() {
                       href={RELEASES_URL}
                       target="_blank"
                       rel="noreferrer"
-                      className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-btn border border-ink-700 bg-ink-800 px-5 py-4 text-ink-100 font-bold transition duration-200 hover:border-lime-flash/50 hover:bg-ink-750 active:scale-[0.99]"
+                      className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-[20px] border border-fg/[0.12] bg-fg/[0.06] px-5 py-4 font-bold text-ink-100 transition duration-200 hover:border-fg/[0.22] hover:bg-fg/[0.1] active:scale-[0.985]"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="grid size-9 shrink-0 place-items-center rounded-ctl bg-ink-700 text-ink-200">
-                          <ExternalLink className="size-5" />
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-fg/[0.08] text-ink-200">
+                          <ExternalLink className="size-4.5" />
                         </span>
                         <div className="min-w-0 text-start">
                           <div className="text-body font-bold leading-tight">{t.viewAll}</div>
-                          <div className="text-micro text-ink-400 truncate mt-0.5">
+                          <div className="mt-0.5 truncate text-micro text-ink-400">
                             {t.notPackaged(activeVariant?.label ?? '', release?.version ?? '')}
                           </div>
                         </div>
                       </div>
-                      <ExternalLink className="size-4 text-ink-400 shrink-0" />
+                      <ExternalLink className="size-4 shrink-0 text-ink-400" />
                     </a>
                   )}
                 </div>
 
-                {/* Architecture Selector for Detected OS */}
+                {/* Architecture Selector */}
                 {osVariants.length > 1 && (
-                  <div className="mt-4 pt-4 border-t border-ink-800/60">
-                    <p className="text-micro font-semibold uppercase tracking-wider text-ink-400 mb-2">
+                  <div className="mt-4 border-t border-fg/[0.07] pt-4">
+                    <p className="mb-2.5 text-micro font-semibold uppercase tracking-wider text-ink-400">
                       {t.otherOptionsFor(detectedOsName)}
                     </p>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       {osVariants.map((variant) => {
                         const isSelected = activeVariant?.id === variant.id
                         return (
@@ -903,19 +1463,22 @@ function Shell() {
                             type="button"
                             onClick={() => setSelectedVariant(variant.id)}
                             className={clsx(
-                              'flex flex-col items-start rounded-ctl p-2 text-start transition text-mini relative',
+                              'relative flex flex-col items-start rounded-[14px] border p-2.5 text-start text-mini transition',
                               isSelected
-                                ? 'bg-lime-flash/15 border border-lime-flash/40 text-lime-flash'
-                                : 'bg-ink-800/60 border border-ink-700/60 text-ink-300 hover:bg-ink-800 hover:text-ink-100',
+                                ? 'border-fg/[0.22] bg-fg/[0.09] text-ink-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                                : 'border-fg/[0.07] bg-fg/[0.025] text-ink-300 hover:border-fg/[0.14] hover:bg-fg/[0.05] hover:text-ink-100',
                             )}
                           >
-                            <div className="flex items-center justify-between w-full">
+                            <div className="flex w-full items-center justify-between gap-1">
                               <span className="font-semibold">{variant.label}</span>
-                              {!variant.available && (
-                                <span className="text-micro text-ink-400">{t.unavailable}</span>
+                              {isSelected && (
+                                <span
+                                  className="size-1.5 shrink-0 rounded-full"
+                                  style={{ background: 'var(--signal, var(--color-lime-flash))' }}
+                                />
                               )}
                             </div>
-                            <span className="text-micro text-ink-400 font-mono mt-0.5">
+                            <span className="mt-0.5 font-mono text-micro text-ink-400">
                               {variant.detail}
                             </span>
                           </button>
@@ -929,15 +1492,16 @@ function Shell() {
                   <RefreshCw className="size-3" aria-hidden="true" />
                   {t.autoUpdates}
                 </p>
-              </div>
+              </TiltSpotlightCard>
             </section>
           )}
 
-          {/* Memorable Desktop App Showcase Frame */}
-          <section className="mt-12 sm:mt-14 animate-fade-up [animation-delay:240ms]">
-            <DesktopAppShowcase />
+          {/* Interactive Redesigned Desktop Showcase */}
+          <section className="mt-14 sm:mt-16 animate-fade-up [animation-delay:240ms]">
+            <DesktopAppShowcase studioMode={studioMode} />
           </section>
-          {/* Features Highlights Grid */}
+
+          {/* Features Highlights Grid (Opal Bento) */}
           <section className="mt-16 sm:mt-20">
             <div className="mb-6">
               <h2 className="font-display text-2xl font-bold text-ink-100">{t.featuresTitle}</h2>
@@ -945,61 +1509,32 @@ function Shell() {
             </div>
 
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-              {/* Feature 1 */}
-              <div className="rounded-panel border border-ink-800 bg-ink-900/60 p-5 transition-colors hover:border-ink-700">
-                <span className="grid size-10 place-items-center rounded-ctl bg-lime-flash/10 text-lime-flash mb-3.5">
-                  <ShieldCheck className="size-5" />
-                </span>
-                <h3 className="font-display text-body font-bold text-ink-100">
-                  {t.featureLocalTitle}
-                </h3>
-                <p className="mt-1.5 text-mini leading-relaxed text-ink-300">
-                  {t.featureLocalDesc}
-                </p>
-              </div>
-
-              {/* Feature 2 */}
-              <div className="rounded-panel border border-ink-800 bg-ink-900/60 p-5 transition-colors hover:border-ink-700">
-                <span className="grid size-10 place-items-center rounded-ctl bg-lime-flash/10 text-lime-flash mb-3.5">
-                  <Zap className="size-5" />
-                </span>
-                <h3 className="font-display text-body font-bold text-ink-100">
-                  {t.featureAudioTitle}
-                </h3>
-                <p className="mt-1.5 text-mini leading-relaxed text-ink-300">
-                  {t.featureAudioDesc}
-                </p>
-              </div>
-
-              {/* Feature 3 */}
-              <div className="rounded-panel border border-ink-800 bg-ink-900/60 p-5 transition-colors hover:border-ink-700">
-                <span className="grid size-10 place-items-center rounded-ctl bg-lime-flash/10 text-lime-flash mb-3.5">
-                  <Music className="size-5" />
-                </span>
-                <h3 className="font-display text-body font-bold text-ink-100">
-                  {t.featureLyricsTitle}
-                </h3>
-                <p className="mt-1.5 text-mini leading-relaxed text-ink-300">
-                  {t.featureLyricsDesc}
-                </p>
-              </div>
-
-              {/* Feature 4 */}
-              <div className="rounded-panel border border-ink-800 bg-ink-900/60 p-5 transition-colors hover:border-ink-700">
-                <span className="grid size-10 place-items-center rounded-ctl bg-lime-flash/10 text-lime-flash mb-3.5">
-                  <FolderOpen className="size-5" />
-                </span>
-                <h3 className="font-display text-body font-bold text-ink-100">
-                  {t.featurePlayerTitle}
-                </h3>
-                <p className="mt-1.5 text-mini leading-relaxed text-ink-300">
-                  {t.featurePlayerDesc}
-                </p>
-              </div>
+              {features.map((feat) => {
+                const Icon = feat.icon
+                return (
+                  <TiltSpotlightCard
+                    key={feat.title}
+                    maxTilt={1.4}
+                    className={clsx(
+                      'rounded-[22px] p-5 transition-colors hover:border-fg/[0.15]',
+                      SURFACE_CARD,
+                    )}
+                  >
+                    <span className="mb-3.5 grid size-10 place-items-center rounded-[13px] border border-fg/[0.09] bg-fg/[0.04] text-ink-100">
+                      <Icon
+                        className="size-4.5"
+                        style={{ color: 'var(--signal, var(--color-lime-flash))' }}
+                      />
+                    </span>
+                    <h3 className="font-display text-body font-bold text-ink-100">{feat.title}</h3>
+                    <p className="mt-1.5 text-mini leading-relaxed text-ink-300">{feat.desc}</p>
+                  </TiltSpotlightCard>
+                )
+              })}
             </div>
           </section>
 
-          {/* All Platforms & Packages Matrix */}
+          {/* All Platforms Matrix */}
           {release && (
             <section className="mt-16 sm:mt-20">
               <div className="mb-6">
@@ -1018,36 +1553,30 @@ function Shell() {
                     <div
                       key={platform.id}
                       className={clsx(
-                        'flex flex-col rounded-panel border p-5 transition',
-                        isCurrentOs
-                          ? 'border-lime-flash/30 bg-ink-900/90'
-                          : 'border-ink-800 bg-ink-900/60 hover:border-ink-700',
+                        'flex flex-col rounded-[22px] p-5 transition',
+                        SURFACE_CARD,
+                        isCurrentOs ? 'border-fg/[0.18]' : 'hover:border-fg/[0.14]',
                       )}
                     >
-                      {/* Platform Card Header */}
-                      <div className="flex items-center justify-between pb-4 border-b border-ink-800/80">
+                      <div className="flex items-center justify-between border-b border-fg/[0.08] pb-4">
                         <div className="flex items-center gap-2.5">
-                          <span
-                            className={clsx(
-                              'grid size-9 place-items-center rounded-ctl',
-                              isCurrentOs
-                                ? 'bg-lime-flash text-lime-ink'
-                                : 'border border-ink-700 bg-ink-800 text-ink-200',
-                            )}
-                          >
-                            <PlatformIcon className="size-4.5" strokeWidth={2} />
+                          <span className="grid size-9 place-items-center rounded-[12px] border border-fg/[0.1] bg-fg/[0.05] text-ink-100">
+                            <PlatformIcon className="size-4.5" />
                           </span>
                           <span className="text-body font-bold text-ink-100">{platform.name}</span>
                         </div>
 
                         {isCurrentOs && (
-                          <span className="rounded-full bg-lime-flash/20 px-2 py-0.5 text-micro font-semibold text-lime-flash">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-fg/[0.1] bg-fg/[0.05] px-2 py-0.5 text-micro font-semibold text-ink-200">
+                            <span
+                              className="size-1.5 rounded-full"
+                              style={{ background: 'var(--signal, var(--color-lime-flash))' }}
+                            />
                             {t.yourPlatform}
                           </span>
                         )}
                       </div>
 
-                      {/* Platform Architectures & Download Links */}
                       <div className="mt-4 flex-1 space-y-4">
                         {platform.archs.map((arch) => (
                           <div key={arch.title} className="space-y-2">
@@ -1063,7 +1592,7 @@ function Shell() {
                                   return (
                                     <span
                                       key={link.name}
-                                      className="inline-flex items-center gap-1 rounded-ctl border border-ink-800/80 bg-ink-900/40 px-2.5 py-1 text-micro text-ink-500 line-through"
+                                      className="inline-flex items-center gap-1 rounded-full border border-fg/[0.06] bg-fg/[0.02] px-3 py-1 text-micro text-ink-500 line-through"
                                       title={t.unavailable}
                                     >
                                       {link.label}
@@ -1076,9 +1605,9 @@ function Shell() {
                                     key={link.name}
                                     href={url}
                                     aria-label={t.downloadFor(link.name)}
-                                    className="group inline-flex items-center gap-1.5 rounded-ctl border border-ink-700/80 bg-ink-800/60 px-3 py-1.5 text-mini font-medium text-ink-200 transition hover:border-lime-flash/50 hover:bg-ink-800 hover:text-lime-flash active:scale-[0.98]"
+                                    className="group inline-flex items-center gap-1.5 rounded-full border border-fg/[0.1] bg-fg/[0.05] px-3 py-1.5 text-mini font-medium text-ink-200 transition hover:border-fg/[0.22] hover:bg-fg/[0.1] hover:text-ink-100 active:scale-[0.97]"
                                   >
-                                    <Download className="size-3.5 transition-transform duration-200 group-hover:-translate-y-0.5" />
+                                    <Download className="size-3.5 transition-transform duration-200 group-hover:translate-y-0.5" />
                                     <span dir="ltr">{link.label}</span>
                                   </a>
                                 )
@@ -1098,14 +1627,14 @@ function Shell() {
 
           <Troubleshooting />
 
-          {/* GitHub releases & verification footer */}
-          <div className="mt-12 text-center space-y-3">
-            <div className="flex flex-wrap items-center justify-center gap-4">
+          {/* GitHub releases & verification */}
+          <div className="mt-12 space-y-3 text-center">
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <a
                 href={RELEASES_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-mini font-medium text-ink-300 underline decoration-ink-600 underline-offset-4 transition hover:text-lime-flash hover:decoration-lime-flash/60"
+                className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.1] bg-fg/[0.04] px-4 py-2 text-mini font-medium text-ink-200 transition hover:border-fg/[0.2] hover:bg-fg/[0.08] hover:text-ink-100"
               >
                 {t.viewAll}
                 <ExternalLink className="size-3.5" />
@@ -1115,7 +1644,7 @@ function Shell() {
                 <button
                   type="button"
                   onClick={() => void reload()}
-                  className="inline-flex items-center gap-1.5 rounded-ctl border border-ink-700 bg-ink-900 px-3 py-1 text-mini font-medium text-ink-200 transition hover:border-ink-500 hover:text-ink-100 active:scale-95"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.1] bg-fg/[0.04] px-4 py-2 text-mini font-medium text-ink-200 transition hover:border-fg/[0.2] hover:bg-fg/[0.08] hover:text-ink-100 active:scale-95"
                 >
                   <RefreshCw className="size-3.5" />
                   {t.retry}
@@ -1126,55 +1655,62 @@ function Shell() {
         </main>
 
         {/* Site Footer */}
-        <footer className="mx-auto w-full max-w-4xl px-5 py-6 border-t border-ink-800/60">
-          <div
-            dir="ltr"
-            className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-2 text-sm text-ink-400"
-          >
-            <span>Built by</span>
-            <a
-              href="https://x.com/_amiralibgi"
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 font-medium text-ink-300 underline decoration-ink-600 underline-offset-2 transition hover:text-lime-flash hover:decoration-lime-flash/60"
+        <footer className="mx-auto w-full max-w-4xl border-t border-fg/[0.06] px-5 py-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              dir="ltr"
+              className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-xs text-ink-400"
             >
-              <img
-                src="/amirali.jpg"
-                alt=""
-                loading="lazy"
-                className="size-5 rounded-full object-cover"
-              />
-              amiralibgi
-            </a>
-            <span>and</span>
-            <a
-              href="https://x.com/yazdanctx"
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 font-medium text-ink-300 underline decoration-ink-600 underline-offset-2 transition hover:text-lime-flash hover:decoration-lime-flash/60"
-            >
-              <img
-                src="/yazdan.jpg"
-                alt=""
-                loading="lazy"
-                className="size-5 rounded-full object-cover"
-              />
-              yazdanctx
-            </a>
-            <span aria-hidden="true" className="text-ink-600">
-              ·
-            </span>
-            <a
-              href="https://github.com/amiralibg/unstream/graphs/contributors"
-              target="_blank"
-              rel="noreferrer"
-              className="font-medium text-ink-300 underline decoration-ink-600 underline-offset-2 transition hover:text-lime-flash hover:decoration-lime-flash/60"
-            >
-              Contributors
-            </a>
+              <span>Built by</span>
+              <a
+                href="https://x.com/_amiralibgi"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.08] bg-fg/[0.03] px-2.5 py-1 font-medium text-ink-200 transition hover:border-fg/[0.18] hover:bg-fg/[0.08] hover:text-ink-100"
+              >
+                <img
+                  src="/amirali.jpg"
+                  alt=""
+                  loading="lazy"
+                  className="size-4 rounded-full object-cover"
+                />
+                amiralibgi
+              </a>
+              <span>&amp;</span>
+              <a
+                href="https://x.com/yazdanctx"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.08] bg-fg/[0.03] px-2.5 py-1 font-medium text-ink-200 transition hover:border-fg/[0.18] hover:bg-fg/[0.08] hover:text-ink-100"
+              >
+                <img
+                  src="/yazdan.jpg"
+                  alt=""
+                  loading="lazy"
+                  className="size-4 rounded-full object-cover"
+                />
+                yazdanctx
+              </a>
+              <span aria-hidden="true" className="text-ink-600">
+                ·
+              </span>
+              <a
+                href="https://github.com/amiralibg/unstream/graphs/contributors"
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-ink-300 transition hover:text-ink-100"
+              >
+                Contributors
+              </a>
+            </div>
+
+            <BpmTapper />
           </div>
         </footer>
       </div>
+
+      <AcousticBurst burstId={burstId} />
+      <StudioModePill active={studioMode} onClose={() => setStudioMode(false)} />
     </div>
   )
 }
@@ -1182,7 +1718,9 @@ function Shell() {
 export default function DownloadPage() {
   return (
     <LocaleProvider>
-      <Shell />
+      <ToastProvider>
+        <Shell />
+      </ToastProvider>
     </LocaleProvider>
   )
 }

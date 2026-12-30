@@ -113,7 +113,7 @@
      else. Applied by `faNumerals()` in src/lib/i18n.tsx, never by hand. */
   --font-fa: 'Vazirmatn FD', 'Vazirmatn Fallback', system-ui, sans-serif;
 
-  /* Green-tinted dark neutrals — the original palette, and the default.
+  /* Green-tinted dark neutrals — the original lime palette.
      `ink-950` is the page and `ink-100` the text in every palette and mode:
      the others below redefine the whole ramp rather than inverting it per
      component, so no class anywhere names a theme. */
@@ -173,6 +173,9 @@
   --radius-btn: 14px; /* buttons, inputs, cards, large covers */
   --radius-panel: 20px; /* sections and floating panels */
 
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
@@ -432,7 +435,55 @@ html[data-theme='light'] {
   --color-shade: #5b6450;
 }
 
-/* Blue palette, dark: navy neutrals and an azure accent. */
+/* Keep the historical accent token names across palettes. */
+html[data-palette='mono'] {
+  --signal: #c8f24f;
+  --color-ink-950: #000;
+  --color-ink-900: #0c0c0c;
+  --color-ink-800: #171717;
+  --color-ink-750: #1d1d1d;
+  --color-ink-700: #262626;
+  --color-ink-600: #393939;
+  --color-ink-500: #777;
+  --color-ink-400: #949494;
+  --color-ink-300: #adadad;
+  --color-ink-200: #d6d6d6;
+  --color-ink-100: #fafafa;
+  --color-lime-flash: #fff;
+  --color-lime-soft: #dedede;
+  --color-lime-ink: #000;
+  --color-shell: #000;
+  --color-panel: #000;
+}
+@media (width >= 40rem) {
+  html[data-palette='mono'][data-theme='dark'] .desktop-content {
+    --color-panel: #0d0d0d;
+    --color-ink-950: #0d0d0d;
+  }
+}
+html[data-palette='mono'][data-theme='light'] {
+  --signal: #4f7f06;
+  --color-ink-950: #f6f6f6;
+  --color-ink-900: #fff;
+  --color-ink-800: #eee;
+  --color-ink-750: #e8e8e8;
+  --color-ink-700: #ddd;
+  --color-ink-600: #c5c5c5;
+  --color-ink-500: #858585;
+  --color-ink-400: #636363;
+  --color-ink-300: #484848;
+  --color-ink-200: #303030;
+  --color-ink-100: #111;
+  --color-lime-flash: #111;
+  --color-lime-soft: #333;
+  --color-lime-ink: #fff;
+  --color-shell: #f5f5f5;
+  --color-panel: #fff;
+  --color-fg: #111;
+  --color-well: #c0c0c0;
+  --color-shade: #606060;
+}
+
 html[data-palette='blue'] {
   --color-ink-950: #0a1020;
   --color-ink-900: #0f172a;
@@ -572,8 +623,11 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     animation-delay: 0ms !important;
-    transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  *:not([data-reduced-motion-keep]) {
+    transition-property: opacity, color, background-color, border-color !important;
+    transition-duration: 140ms !important;
   }
 }
 

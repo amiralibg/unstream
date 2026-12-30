@@ -642,9 +642,9 @@ export function DownloadsDock() {
       {panelOpen && isWide && (
         <section
           aria-label={m.dock.heading}
-          className="flex w-[min(24rem,calc(100vw-2.5rem))] animate-fade-up flex-col overflow-hidden rounded-panel border border-ink-700 bg-ink-900 shadow-2xl shadow-shade/60"
+          className="flex w-[min(24rem,calc(100vw-2.5rem))] animate-fade-up flex-col overflow-hidden rounded-[24px] border border-fg/[0.12] bg-ink-900/95 shadow-[0_24px_60px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-2xl"
         >
-          <header className="flex items-center justify-between border-b border-ink-800 px-4 py-3">
+          <header className="flex items-center justify-between border-b border-fg/[0.08] px-4 py-3">
             <h2 className="text-micro font-semibold text-ink-400">{m.dock.heading}</h2>
             <span className="text-xs text-ink-400 tabular-nums">{summary}</span>
           </header>
@@ -662,26 +662,20 @@ export function DownloadsDock() {
         onClick={() => setPanelOpen(!panelOpen)}
         aria-label={panelOpen ? m.dock.close : m.dock.show}
         className={clsx(
-          'relative grid size-14 place-items-center rounded-full bg-lime-flash text-lime-ink shadow-lg shadow-shade/40 transition duration-200 hover:bg-lime-soft hover:scale-105 active:scale-95',
+          'relative grid size-14 place-items-center rounded-full border border-fg/[0.12] bg-ink-900 text-ink-100 shadow-[0_12px_32px_color-mix(in_oklab,var(--color-shade)_36%,transparent),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl transition duration-200 hover:scale-105 hover:border-fg/[0.22] active:scale-95',
           sheetOpen && 'pointer-events-none opacity-0',
         )}
       >
         {activeCount > 0 && (
           <svg viewBox="0 0 56 56" className="absolute inset-0 -rotate-90">
+            <circle cx="28" cy="28" r="26" fill="none" className="stroke-fg/10" strokeWidth="2.5" />
             <circle
               cx="28"
               cy="28"
               r="26"
               fill="none"
-              className="stroke-lime-ink/20"
-              strokeWidth="2.5"
-            />
-            <circle
-              cx="28"
-              cy="28"
-              r="26"
-              fill="none"
-              className="stroke-lime-ink transition-[stroke-dashoffset] duration-500"
+              style={{ stroke: 'var(--signal, var(--color-lime-flash))' }}
+              className="transition-[stroke-dashoffset] duration-500"
               strokeWidth="2.5"
               strokeLinecap="round"
               strokeDasharray={2 * Math.PI * 26}
@@ -695,7 +689,13 @@ export function DownloadsDock() {
           <ArrowDownToLine className="size-5" strokeWidth={2.25} />
         )}
         {activeCount > 0 && !panelOpen && (
-          <span className="absolute -top-0.5 -end-0.5 grid min-w-5 animate-pop place-items-center rounded-full border border-lime-flash bg-ink-950 px-1 text-micro font-semibold text-lime-flash tabular-nums">
+          <span
+            style={{
+              background: 'var(--signal, var(--color-lime-flash))',
+              color: '#000',
+            }}
+            className="absolute -top-0.5 -end-0.5 grid min-w-5 animate-pop place-items-center rounded-full px-1 text-micro font-bold tabular-nums shadow-sm"
+          >
             {m.app.num(activeCount)}
           </span>
         )}

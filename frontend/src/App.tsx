@@ -1,7 +1,18 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { AudioLines, Link2 as LinkIcon, Search, X } from 'lucide-react'
+import { AnimatePresence } from 'motion/react'
+import { Download, Link2 as LinkIcon, Search, X } from 'lucide-react'
 import clsx from 'clsx'
+import signalWaveUrl from './assets/signal.png'
+import { BrandEmblem } from './components/BrandEmblem'
+import {
+  AcousticBurst,
+  BpmTapper,
+  HeroVinyl,
+  StudioModePill,
+  useSecretCode,
+} from './components/WebEasterEggs'
+import { playStudioChord } from './lib/webSynth'
 import {
   checkForAppUpdates,
   installUpdateAndRelaunch,
@@ -37,6 +48,7 @@ import { ThemePicker } from './components/ThemePicker'
 import { SettingsSheet } from './components/SettingsSheet'
 import { DesktopTitleBar } from './components/DesktopTitleBar'
 import { PlayerBar } from './components/PlayerBar'
+import { DockedQueueRail } from './components/QueuePanel'
 import { PlayerProvider } from './lib/player'
 import { DesktopSidebar, type DesktopTab } from './components/DesktopSidebar'
 
@@ -47,6 +59,7 @@ import { DesktopSidebar, type DesktopTab } from './components/DesktopSidebar'
 const DesktopCommandPalette = lazy(() =>
   import('./components/DesktopCommandPalette').then((m) => ({ default: m.DesktopCommandPalette })),
 )
+const Discover = lazy(() => import('./components/Discover'))
 const DesktopLibraryView = lazy(() =>
   import('./components/DesktopLibraryView').then((m) => ({ default: m.DesktopLibraryView })),
 )
@@ -97,17 +110,17 @@ function Collapsible({ open, children }: { open: boolean; children: ReactNode })
   return (
     <div
       className={clsx(
-        'grid transition-[grid-template-rows] duration-300 ease-out-expo',
-        open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
+        '-mx-4 grid transition-[grid-template-rows,margin] duration-300 ease-out-expo sm:-mx-8',
+        open ? '-my-4 grid-rows-[1fr]' : 'my-0 grid-rows-[0fr]',
       )}
     >
       <div
         className={clsx(
-          'overflow-hidden transition-[opacity,visibility] duration-300 ease-out-expo',
+          'min-h-0 overflow-hidden px-4 transition-[opacity,visibility] duration-300 ease-out-expo sm:px-8',
           open ? 'opacity-100' : 'invisible opacity-0',
         )}
       >
-        {children}
+        <div className="py-4">{children}</div>
       </div>
     </div>
   )
@@ -299,17 +312,20 @@ function YouTubeDisabledBanner() {
   if (!isYouTubeDisabled || desktop || isLocal() || closed) return null
 
   return (
-    <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-btn border border-lime-flash/30 bg-lime-flash/10 p-3.5 text-xs text-ink-100 animate-fade-up">
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-fg/[0.09] bg-ink-900/95 p-3.5 text-xs text-ink-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] animate-fade-up">
       <div className="flex items-center gap-2.5">
-        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-lime-flash text-[11px] font-bold text-ink-950">
+        <span
+          className="grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold text-black"
+          style={{ background: 'var(--signal, var(--color-lime-flash))' }}
+        >
           !
         </span>
-        <span className="leading-relaxed">{m.banner.youtubeDisabled}</span>
+        <span className="leading-relaxed text-ink-200">{m.banner.youtubeDisabled}</span>
       </div>
       <div className="flex items-center gap-2 shrink-0 ms-auto">
         <a
           href="/download"
-          className="rounded-ctl bg-lime-flash px-3 py-1 text-xs font-bold text-ink-950 transition hover:bg-lime-flash/90 active:scale-95"
+          className="rounded-full bg-lime-flash px-3.5 py-1.5 text-xs font-semibold text-lime-ink transition hover:bg-lime-soft active:scale-95"
         >
           {m.banner.getApp}
         </a>
@@ -317,7 +333,7 @@ function YouTubeDisabledBanner() {
           type="button"
           onClick={() => setClosed(true)}
           aria-label={m.settings.close}
-          className="grid size-7 place-items-center rounded-ctl text-ink-400 hover:bg-ink-800 hover:text-ink-100"
+          className="grid size-7 place-items-center rounded-full text-ink-400 transition hover:bg-fg/[0.08] hover:text-ink-100"
         >
           <X className="size-3.5" />
         </button>
@@ -330,7 +346,9 @@ function Shell() {
   const [stack, setStack] = useState<View[]>([])
   const [initialParams] = useState(() => new URLSearchParams(window.location.search))
   const inputRef = useRef<HTMLInputElement | null>(null)
-  const [desktopTab, setDesktopTab] = useState<DesktopTab>('search')
+  const [desktopTab, setDesktopTab] = useState<DesktopTab>(() =>
+    ['url', 'artist', 'q'].some((key) => initialParams.has(key)) ? 'search' : 'discover',
+  )
   const [openPlaylist, setOpenPlaylist] = useState<string | null>(null)
   // Set when a failure sends the person to Settings: the Connection card
   // scrolls into view and runs its test without being asked.
@@ -342,6 +360,8 @@ function Shell() {
 
   const { push } = useToast()
   const queryClient = useQueryClient()
+  const [studioMode, setStudioMode] = useState(false)
+  const [burstId, setBurstId] = useState(0)
 
   const pendingRef = useRef<AbortController | null>(null)
   const loadMoreAbortRef = useRef<AbortController | null>(null)
@@ -398,6 +418,7 @@ function Shell() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [karaokeOpen, setKaraokeOpen] = useState(false)
+  const [queueOpen, setQueueOpen] = useState(false)
 
   const m = useMessages()
   const desktopMode = isDesktop()
@@ -440,6 +461,10 @@ function Shell() {
     setSharedArrival(null)
     setRecent(rememberSearch(input))
     if (desktopMode) setDesktopTab('search')
+    if (!desktopMode && /^(unstream|gole yakh|گل یخ|vinyl|گرامافون|کاست)$/i.test(input.trim())) {
+      playStudioChord()
+      setBurstId((n) => n + 1)
+    }
 
     if (isCatalogUrl(input)) {
       openCollection(input, false)
@@ -598,6 +623,10 @@ function Shell() {
           e.preventDefault()
           setDesktopTab('playlists')
           return
+        } else if (e.key === '6') {
+          e.preventDefault()
+          setDesktopTab('discover')
+          return
         } else if (e.key === '5') {
           e.preventDefault()
           setDesktopTab('settings')
@@ -675,6 +704,29 @@ function Shell() {
     [push, m, desktopMode],
   )
 
+  const toggleStudio = useCallback(() => {
+    const next = !studioMode
+    setStudioMode(next)
+    if (next) {
+      setBurstId((n) => n + 1)
+      push(m.easter.studioUnlocked, 'success')
+    } else {
+      push(m.easter.studioOff, 'info')
+    }
+  }, [studioMode, m.easter.studioOff, m.easter.studioUnlocked, push])
+
+  const handleSecretTrigger = useCallback(
+    (source: 'konami' | 'word') => {
+      if (desktopMode) return
+      setStudioMode(true)
+      setBurstId((n) => n + 1)
+      push(source === 'konami' ? m.easter.konamiUnlocked : m.easter.studioUnlocked, 'success')
+    },
+    [desktopMode, m.easter.konamiUnlocked, m.easter.studioUnlocked, push],
+  )
+
+  useSecretCode(handleSecretTrigger)
+
   // ==========================================
   // DESKTOP APP SHELL (Sidebar + Views)
   // ==========================================
@@ -686,7 +738,7 @@ function Shell() {
         <OfflineBanner />
 
         <PlayerProvider>
-          <div className="flex flex-1 min-h-0 overflow-hidden">
+          <div className="flex flex-1 min-h-0 overflow-hidden max-sm:contents">
             {/* Native Desktop Sidebar */}
             <DesktopSidebar
               activeTab={desktopTab}
@@ -703,9 +755,11 @@ function Shell() {
               onPickRecent={handleSubmit}
             />
 
-            <div className="flex-1 min-h-0 overflow-hidden">
+            <div className="desktop-content flex-1 min-h-0 min-w-0 overflow-hidden bg-panel sm:rounded-[22px] sm:me-2 sm:mb-2">
               <Suspense fallback={<div className="h-full bg-panel" />}>
-                {desktopTab === 'downloads' ? (
+                {desktopTab === 'discover' ? (
+                  <Discover onOpen={handleSubmit} onSearch={() => setDesktopTab('search')} />
+                ) : desktopTab === 'downloads' ? (
                   <DesktopDownloadsView
                     onGoToSearch={() => setDesktopTab('search')}
                     onOpenSettings={openConnectionSettings}
@@ -792,12 +846,8 @@ function Shell() {
                           <Collapsible open={landing}>
                             <div className="mb-6 text-center">
                               <h1 className="font-display text-3xl font-bold tracking-tight text-balance text-ink-100 sm:text-4xl">
-                                {m.hero.titleLine1}{' '}
-                                <span className="text-lime-flash">{m.hero.titleLine2}</span>
+                                {m.desktopNav.search}
                               </h1>
-                              <p className="mx-auto mt-2.5 max-w-xl text-mini leading-relaxed text-ink-400">
-                                {m.hero.appEmpty}
-                              </p>
                             </div>
                           </Collapsible>
 
@@ -811,32 +861,12 @@ function Shell() {
                           />
 
                           <Collapsible open={landing}>
-                            <div className="mt-5 space-y-5">
-                              <p className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-micro text-ink-500">
-                                <span className="text-ink-400 font-medium">
-                                  {m.desktopNav.supportedSources}:
-                                </span>
-                                {[
-                                  'Spotify',
-                                  'YouTube Music',
-                                  'SoundCloud',
-                                  'Deezer',
-                                  'Apple Music',
-                                ].map((service, i) => (
-                                  <span key={service} className="inline-flex items-center gap-2.5">
-                                    {i > 0 && <span className="text-ink-700">·</span>}
-                                    <span>{service}</span>
-                                  </span>
-                                ))}
-                              </p>
-
-                              <div className="flex justify-center">
-                                <RecentSearches
-                                  items={recent}
-                                  onPick={handleSubmit}
-                                  onClear={() => setRecent(clearRecentSearches())}
-                                />
-                              </div>
+                            <div className="mt-5 flex justify-center">
+                              <RecentSearches
+                                items={recent}
+                                onPick={handleSubmit}
+                                onClear={() => setRecent(clearRecentSearches())}
+                              />
                             </div>
                           </Collapsible>
 
@@ -904,6 +934,10 @@ function Shell() {
                 )}
               </Suspense>
             </div>
+
+            <AnimatePresence initial={false}>
+              {queueOpen && <DockedQueueRail onClose={() => setQueueOpen(false)} />}
+            </AnimatePresence>
           </div>
 
           {paletteOpen && (
@@ -916,12 +950,18 @@ function Shell() {
               />
             </Suspense>
           )}
-          <PlayerBar onExpand={() => setKaraokeOpen(true)} />
-          {karaokeOpen && (
-            <Suspense fallback={null}>
-              <KaraokeView onClose={() => setKaraokeOpen(false)} />
-            </Suspense>
-          )}
+          <PlayerBar
+            onExpand={() => setKaraokeOpen(true)}
+            queueOpen={queueOpen}
+            onQueueChange={setQueueOpen}
+          />
+          <AnimatePresence>
+            {karaokeOpen && (
+              <Suspense fallback={null}>
+                <KaraokeView onClose={() => setKaraokeOpen(false)} />
+              </Suspense>
+            )}
+          </AnimatePresence>
           <DownloadNotifier />
         </PlayerProvider>
       </div>
@@ -929,42 +969,103 @@ function Shell() {
   }
 
   // ==========================================
-  // WEB SITE / BROWSER SHELL (Unchanged)
+  // WEB SITE / BROWSER SHELL (Desktop-matched)
   // ==========================================
   return (
-    <div className="safe-x flex h-screen flex-col overflow-hidden bg-ink-950">
+    <div className="safe-x relative flex h-screen flex-col overflow-hidden bg-ink-950 text-ink-100">
       <OfflineBanner />
 
-      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col justify-between">
-        <div>
-          <header className="mx-auto flex w-full max-w-3xl items-center gap-2.5 px-5 pt-[calc(1.75rem+var(--safe-top))] select-none">
-            <button
-              onClick={goHome}
-              disabled={landing}
-              aria-label={m.app.home}
-              className="group flex items-center gap-2.5 rounded-ctl transition disabled:cursor-default"
-            >
-              <span className="grid size-8 place-items-center rounded-ctl bg-lime-flash text-lime-ink transition duration-200 group-enabled:group-active:scale-95">
-                <AudioLines className="size-4.5" strokeWidth={2.25} />
-              </span>
-              <span className="font-display text-lg font-semibold transition-colors duration-200 group-enabled:group-hover:text-lime-flash">
-                {m.app.name}
-              </span>
-            </button>
-            <div className="ms-auto hidden items-center gap-2.5 sm:flex">
-              <LyricsToggle />
-              <QualityPicker />
-              <LanguagePicker />
-              <ThemePicker />
+      <div className="relative flex-1 min-h-0 overflow-y-auto flex flex-col justify-between">
+        {/* Subtle architectural dithered acoustic wave matching Desktop Discover */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[380px] overflow-hidden"
+        >
+          {studioMode && (
+            <div
+              className="absolute -top-36 left-1/2 h-[340px] w-[min(86vw,48rem)] -translate-x-1/2 rounded-full blur-3xl transition-opacity duration-700"
+              style={{
+                background:
+                  'radial-gradient(ellipse at top, color-mix(in srgb, var(--signal, var(--color-lime-flash)) 10%, transparent), transparent 68%)',
+              }}
+            />
+          )}
+          <div
+            className="absolute top-14 left-1/2 h-[210px] w-[min(94vw,52rem)] -translate-x-1/2 transition-opacity duration-700"
+            style={{
+              opacity: studioMode ? 0.24 : 0.1,
+              background: studioMode ? 'var(--signal, var(--color-lime-flash))' : 'var(--color-fg)',
+              WebkitMaskImage: `url(${signalWaveUrl})`,
+              maskImage: `url(${signalWaveUrl})`,
+              WebkitMaskRepeat: 'no-repeat',
+              maskRepeat: 'no-repeat',
+              WebkitMaskPosition: 'center',
+              maskPosition: 'center',
+              WebkitMaskSize: 'contain',
+              maskSize: 'contain',
+            }}
+          />
+        </div>
+
+        <div className="relative z-10">
+          {/* Floating Matte Pill Navbar */}
+          <header className="mx-auto w-full max-w-4xl px-4 pt-[calc(1rem+var(--safe-top))] sm:px-5 sm:pt-[calc(1.35rem+var(--safe-top))] select-none">
+            <div className="flex items-center gap-2 rounded-full border border-fg/[0.09] bg-ink-900/90 p-1.5 ps-2 pe-2 shadow-[0_8px_24px_color-mix(in_oklab,var(--color-shade)_22%,transparent),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl">
+              <div className="flex items-center gap-2.5">
+                <BrandEmblem
+                  studioMode={studioMode}
+                  onToggleStudio={toggleStudio}
+                  className="cursor-pointer hover:scale-105 active:scale-95"
+                />
+                <button
+                  type="button"
+                  onClick={goHome}
+                  disabled={landing}
+                  aria-label={m.app.home}
+                  className="rounded-full pe-1 font-display text-[16px] font-semibold tracking-tight text-ink-100 transition hover:text-ink-200 disabled:cursor-default"
+                >
+                  {m.app.name}
+                </button>
+              </div>
+
+              <div className="ms-auto hidden items-center gap-1.5 md:flex">
+                <LyricsToggle compact />
+                <QualityPicker compact />
+                <LanguagePicker compact />
+                <ThemePicker compact />
+                {!isLocal() && (
+                  <a
+                    href="/download"
+                    className="ms-1 inline-flex items-center gap-1.5 rounded-full bg-lime-flash px-3.5 py-1.5 text-micro font-semibold text-lime-ink transition hover:bg-lime-soft active:scale-95"
+                  >
+                    <Download className="size-3.5" strokeWidth={2.25} />
+                    <span>{m.download.eyebrow}</span>
+                  </a>
+                )}
+              </div>
+
+              <div className="ms-auto flex items-center gap-1.5 md:hidden">
+                {!isLocal() && (
+                  <a
+                    href="/download"
+                    aria-label={m.banner.getApp}
+                    className="inline-flex items-center gap-1 rounded-full bg-lime-flash px-3 py-1.5 text-micro font-semibold text-lime-ink transition active:scale-95"
+                  >
+                    <Download className="size-3.5" strokeWidth={2.25} />
+                    <span className="hidden xs:inline">{m.download.eyebrow}</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  aria-label={m.settings.open}
+                  aria-haspopup="dialog"
+                  className="tap-target grid size-8.5 shrink-0 place-items-center rounded-full border border-fg/[0.1] bg-fg/[0.05] text-ink-200 transition duration-200 hover:bg-fg/[0.1] hover:text-ink-100 active:scale-90"
+                >
+                  <SettingsIcon className="size-4.5" />
+                </button>
+              </div>
             </div>
-            <button
-              onClick={() => setSettingsOpen(true)}
-              aria-label={m.settings.open}
-              aria-haspopup="dialog"
-              className="tap-target ms-auto grid size-9 shrink-0 place-items-center rounded-ctl border border-ink-800 bg-ink-900 text-ink-300 transition duration-200 hover:text-ink-100 active:scale-90 sm:hidden"
-            >
-              <SettingsIcon className="size-5" />
-            </button>
           </header>
 
           {settingsOpen && <SettingsSheet onClose={() => setSettingsOpen(false)} />}
@@ -972,12 +1073,15 @@ function Shell() {
           <main className="mx-auto w-full max-w-3xl flex-1 px-5 pb-24">
             {sharedArrival ? (
               <section className="pt-10 pb-8">
-                <div className="animate-fade-up rounded-panel border border-lime-flash/25 bg-lime-flash/[0.06] p-4 sm:p-5">
-                  <p className="flex items-center gap-2 text-micro font-semibold text-lime-flash">
-                    <LinkIcon className="size-3.5" />
+                <div className="animate-fade-up rounded-[24px] border border-fg/[0.09] bg-ink-900/95 p-5 shadow-[0_12px_34px_color-mix(in_oklab,var(--color-shade)_22%,transparent),inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-6">
+                  <p
+                    className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.1] bg-fg/[0.05] px-2.5 py-0.5 text-micro font-semibold"
+                    style={{ color: 'var(--signal, var(--color-lime-flash))' }}
+                  >
+                    <LinkIcon className="size-3" />
                     {m.shared.badge}
                   </p>
-                  <h1 className="mt-2 font-display text-2xl font-bold text-balance">
+                  <h1 className="mt-3 font-display text-2xl font-bold text-balance">
                     {error
                       ? m.shared.titleError
                       : sharedArrival.kind === 'q'
@@ -992,7 +1096,11 @@ function Shell() {
                     ) : sharedArrival.kind === 'q' ? (
                       <>
                         {m.shared.queryBefore}{' '}
-                        <span className="text-lime-flash" dir="auto">
+                        <span
+                          className="font-semibold"
+                          style={{ color: 'var(--signal, var(--color-lime-flash))' }}
+                          dir="auto"
+                        >
                           {m.app.quote(sharedArrival.query)}
                         </span>{' '}
                         {m.shared.queryAfter}
@@ -1002,8 +1110,9 @@ function Shell() {
                     )}
                   </p>
                   <button
+                    type="button"
                     onClick={leaveSharedArrival}
-                    className="group mt-4 flex items-center gap-1.5 rounded-btn border border-ink-600 px-3.5 py-2 text-mini font-medium text-ink-100 transition duration-200 hover:border-ink-400 active:scale-[0.98]"
+                    className="group mt-4 inline-flex items-center gap-1.5 rounded-full border border-fg/[0.14] bg-fg/[0.05] px-4 py-2 text-mini font-medium text-ink-100 transition duration-200 hover:bg-fg/[0.1] active:scale-[0.98]"
                   >
                     <Search className="size-3.5" />
                     {m.shared.searchElse}
@@ -1015,7 +1124,7 @@ function Shell() {
                 {error && (
                   <p
                     role="alert"
-                    className="mt-4 animate-fade-up rounded-btn border border-danger/25 bg-danger/10 px-4 py-3 text-sm text-danger"
+                    className="mt-4 animate-fade-up rounded-[18px] border border-danger/25 bg-danger/10 px-4 py-3 text-sm text-danger"
                   >
                     {apiError(error, m)}
                   </p>
@@ -1025,24 +1134,46 @@ function Shell() {
               <section
                 className={clsx(
                   'transition-[padding] duration-300 ease-out-expo',
-                  landing ? 'pt-10 pb-8 sm:pt-14 sm:pb-10' : 'pt-4 pb-3',
+                  landing ? 'pt-8 pb-6 sm:pt-12 sm:pb-8' : 'pt-4 pb-3',
                 )}
               >
                 <YouTubeDisabledBanner />
                 <Collapsible open={landing}>
-                  <h1 className="animate-fade-up font-display text-[clamp(2.5rem,7.5vw,4.5rem)] leading-[1.15] font-bold text-balance">
-                    {m.hero.titleLine1}
-                    <br />
-                    <span className="text-lime-flash">{m.hero.titleLine2}</span>
-                  </h1>
-                  <p className="mt-5 max-w-md animate-fade-up text-body leading-relaxed text-ink-300 [animation-delay:80ms]">
-                    {m.hero.blurb}
-                  </p>
+                  <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <div className="inline-flex animate-fade-up items-center gap-2 rounded-full border border-fg/[0.1] bg-fg/[0.04] px-3 py-1 text-micro font-medium text-ink-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+                        <span
+                          className="size-1.5 rounded-full animate-pulse"
+                          style={{
+                            background: 'var(--signal, var(--color-lime-flash))',
+                            boxShadow:
+                              '0 0 8px color-mix(in srgb, var(--signal, var(--color-lime-flash)) 75%, transparent)',
+                          }}
+                        />
+                        <span>{m.easter.heroBadge}</span>
+                      </div>
+
+                      <h1 className="mt-4 animate-fade-up font-display text-[clamp(2.35rem,6.8vw,4.1rem)] leading-[1.12] font-bold tracking-tight text-balance text-ink-100 [animation-delay:60ms]">
+                        {m.hero.titleLine1}
+                        <br />
+                        <span className="text-ink-300">{m.hero.titleLine2}</span>
+                      </h1>
+
+                      <p className="mt-5 max-w-md animate-fade-up text-body leading-relaxed text-ink-300 [animation-delay:110ms]">
+                        {m.hero.blurb}
+                      </p>
+                    </div>
+
+                    {/* Interactive Crate-Digger Matte Vinyl Disc */}
+                    <div className="hidden shrink-0 animate-fade-up md:flex [animation-delay:150ms]">
+                      <HeroVinyl studioMode={studioMode} onPickRecord={(q) => handleSubmit(q)} />
+                    </div>
+                  </div>
                 </Collapsible>
 
                 <UrlForm
                   className={clsx(
-                    'animate-fade-up transition-[margin] duration-300 ease-out-expo [animation-delay:160ms]',
+                    'animate-fade-up transition-[margin] duration-300 ease-out-expo [animation-delay:180ms]',
                     landing && 'mt-8',
                   )}
                   loading={busy}
@@ -1053,9 +1184,9 @@ function Shell() {
                 />
 
                 <Collapsible open={landing}>
-                  <p className="mt-3 pb-1 animate-fade-up text-mini text-ink-400 [animation-delay:220ms]">
+                  <p className="mt-3.5 pb-1 animate-fade-up text-mini text-ink-400 [animation-delay:220ms]">
                     {m.hero.shortcutBefore}{' '}
-                    <kbd className="rounded-[5px] border border-ink-700 bg-ink-900 px-1.5 py-0.5 font-sans text-micro text-ink-300">
+                    <kbd className="rounded-md border border-fg/[0.12] bg-fg/[0.05] px-1.5 py-0.5 font-mono text-micro text-ink-200">
                       /
                     </kbd>{' '}
                     {m.hero.shortcutAfter}
@@ -1070,7 +1201,7 @@ function Shell() {
                 {error && (
                   <p
                     role="alert"
-                    className="mt-4 animate-fade-up rounded-btn border border-danger/25 bg-danger/10 px-4 py-3 text-sm text-danger"
+                    className="mt-4 animate-fade-up rounded-[18px] border border-danger/25 bg-danger/10 px-4 py-3 text-sm text-danger"
                   >
                     {apiError(error, m)}
                   </p>
@@ -1085,8 +1216,9 @@ function Shell() {
               <div key={viewKey} className="animate-fade-up">
                 {previous && (
                   <button
+                    type="button"
                     onClick={goBack}
-                    className="group mb-3 flex items-center gap-1.5 rounded-ctl px-2 py-1.5 text-mini font-medium text-ink-300 transition hover:bg-ink-800 hover:text-ink-100 active:scale-[0.98]"
+                    className="group mb-3 inline-flex items-center gap-1.5 rounded-full border border-fg/[0.08] bg-fg/[0.04] px-3 py-1.5 text-mini font-medium text-ink-300 transition hover:bg-fg/[0.09] hover:text-ink-100 active:scale-[0.98]"
                   >
                     <Back className={clsx('size-4 transition-transform duration-200', backNudge)} />
                     {backLabel(previous.type, m)}
@@ -1110,57 +1242,63 @@ function Shell() {
             )}
           </main>
 
-          <footer className="mx-auto w-full max-w-3xl px-5 py-4 shrink-0">
-            <div
-              dir="ltr"
-              className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-2 text-sm text-ink-400"
-            >
-              <span>Built by</span>
-              <a
-                href="https://x.com/_amiralibgi"
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center gap-1.5 font-medium text-ink-300 underline decoration-ink-600 underline-offset-2 transition hover:text-lime-flash hover:decoration-lime-flash/60"
+          <footer className="mx-auto w-full max-w-3xl px-5 py-6 shrink-0 border-t border-fg/[0.06]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div
+                dir="ltr"
+                className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-xs text-ink-400"
               >
-                <img
-                  src="/amirali.jpg"
-                  alt=""
-                  loading="lazy"
-                  className="size-5 rounded-full object-cover"
-                />
-                amiralibgi
-              </a>
-              <span>and</span>
-              <a
-                href="https://x.com/yazdanctx"
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center gap-1.5 font-medium text-ink-300 underline decoration-ink-600 underline-offset-2 transition hover:text-lime-flash hover:decoration-lime-flash/60"
-              >
-                <img
-                  src="/yazdan.jpg"
-                  alt=""
-                  loading="lazy"
-                  className="size-5 rounded-full object-cover"
-                />
-                yazdanctx
-              </a>
-              <span aria-hidden="true" className="text-ink-600">
-                ·
-              </span>
-              <a
-                href="https://github.com/amiralibg/unstream/graphs/contributors"
-                target="_blank"
-                rel="noreferrer"
-                className="font-medium text-ink-300 underline decoration-ink-600 underline-offset-2 transition hover:text-lime-flash hover:decoration-lime-flash/60"
-              >
-                Contributors
-              </a>
+                <span>Built by</span>
+                <a
+                  href="https://x.com/_amiralibgi"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.08] bg-fg/[0.03] px-2.5 py-1 font-medium text-ink-200 transition hover:border-fg/[0.18] hover:bg-fg/[0.08] hover:text-ink-100"
+                >
+                  <img
+                    src="/amirali.jpg"
+                    alt=""
+                    loading="lazy"
+                    className="size-4 rounded-full object-cover"
+                  />
+                  amiralibgi
+                </a>
+                <span>&amp;</span>
+                <a
+                  href="https://x.com/yazdanctx"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.08] bg-fg/[0.03] px-2.5 py-1 font-medium text-ink-200 transition hover:border-fg/[0.18] hover:bg-fg/[0.08] hover:text-ink-100"
+                >
+                  <img
+                    src="/yazdan.jpg"
+                    alt=""
+                    loading="lazy"
+                    className="size-4 rounded-full object-cover"
+                  />
+                  yazdanctx
+                </a>
+                <span aria-hidden="true" className="text-ink-600">
+                  ·
+                </span>
+                <a
+                  href="https://github.com/amiralibg/unstream/graphs/contributors"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-ink-300 transition hover:text-ink-100"
+                >
+                  Contributors
+                </a>
+              </div>
+
+              <BpmTapper />
             </div>
           </footer>
         </div>
       </div>
 
+      <AcousticBurst burstId={burstId} />
+      <StudioModePill active={studioMode} onClose={() => setStudioMode(false)} />
       <DownloadNotifier />
       <DownloadsDock />
     </div>

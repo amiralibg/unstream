@@ -33,7 +33,12 @@ interface ToastContextValue {
 const ToastContext = createContext<ToastContextValue | null>(null)
 
 const KIND_ICON = {
-  success: <CircleCheck className="size-4 shrink-0 text-lime-flash" />,
+  success: (
+    <CircleCheck
+      className="size-4 shrink-0"
+      style={{ color: 'var(--signal, var(--color-lime-flash))' }}
+    />
+  ),
   error: <CircleAlert className="size-4 shrink-0 text-danger" />,
   info: <Info className="size-4 shrink-0 text-ink-300" />,
 }
@@ -76,13 +81,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={toast.id}
             className={clsx(
-              'pointer-events-auto flex items-center gap-2.5 rounded-btn border bg-ink-900/95 px-4 py-3 text-mini text-ink-100 shadow-xl shadow-shade/40 backdrop-blur transition-all duration-200',
-              // A hairline in the accent tells you the outcome before you read it.
+              'pointer-events-auto flex items-center gap-2.5 rounded-[18px] border bg-ink-900/92 px-4 py-3 text-mini text-ink-100 shadow-[0_16px_42px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl transition-all duration-200',
               toast.kind === 'success'
-                ? 'border-lime-flash/40'
+                ? 'border-[color:var(--signal,var(--color-lime-flash))]/35'
                 : toast.kind === 'error'
                   ? 'border-danger/40'
-                  : 'border-ink-700',
+                  : 'border-fg/[0.12]',
               toast.leaving ? 'translate-y-1 scale-[0.97] opacity-0' : 'animate-toast-in',
             )}
           >

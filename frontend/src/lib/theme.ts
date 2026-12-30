@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-/** Two independent choices: the palette (the original lime, or blue) and
+/** Two independent choices: the palette (monochrome, lime or blue) and
  *  the mode (light, dark, or whatever the operating system says).
  *
  *  Every colour in the UI is a token in index.css, and each palette and mode
@@ -8,13 +8,13 @@ import { useSyncExternalStore } from 'react'
  *  and `data-theme` on <html>. So switching is an attribute: nothing
  *  re-renders, and no component knows which theme it is drawn in. */
 export type ThemePreference = 'system' | 'light' | 'dark'
-export type Palette = 'lime' | 'blue'
+export type Palette = 'mono' | 'lime' | 'blue'
 
 export const THEME_PREFERENCES: ThemePreference[] = ['system', 'light', 'dark']
-export const PALETTES: Palette[] = ['lime', 'blue']
+export const PALETTES: Palette[] = ['mono', 'lime', 'blue']
 
 const KEY = 'unstream:theme'
-const PALETTE_KEY = 'unstream:palette'
+const PALETTE_KEY = 'unstream:palette:v2'
 const media =
   typeof window !== 'undefined' && window.matchMedia
     ? window.matchMedia('(prefers-color-scheme: light)')
@@ -31,9 +31,12 @@ function stored(): ThemePreference {
 
 function storedPalette(): Palette {
   try {
-    return localStorage.getItem(PALETTE_KEY) === 'blue' ? 'blue' : 'lime'
+    const stored = localStorage.getItem(PALETTE_KEY)
+    if (stored === 'blue' || stored === 'lime' || stored === 'mono') return stored
+    // The legacy default was lime. Preserve blue and allow explicit lime opt-in.
+    return localStorage.getItem('unstream:palette') === 'blue' ? 'blue' : 'mono'
   } catch {
-    return 'lime'
+    return 'mono'
   }
 }
 

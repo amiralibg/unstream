@@ -653,3 +653,21 @@ export async function getRecommendations(
   })
   return data.tracks
 }
+
+export interface DiscoveryAlbum {
+  id: string
+  title: string
+  artist: string
+  seed: string
+  cover_url: string | null
+  url: string
+  release_date: string
+  genre?: string | null
+}
+export interface DiscoveryPool {
+  albums: DiscoveryAlbum[]
+  tracks: (Recommendation & { seed: string; url: string })[]
+}
+export function discover(artists: string[], signal: AbortSignal) {
+  return request<DiscoveryPool>('POST', '/discover', { body: { artists }, signal })
+}

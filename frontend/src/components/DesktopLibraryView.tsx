@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { motion, useReducedMotion } from 'motion/react'
 import {
   ArrowDownUp,
   Captions,
@@ -23,6 +24,7 @@ import {
 } from '../lib/api'
 import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
 import type { Messages } from '../lib/locales/en'
+import { SPRING_SNAPPY } from '../lib/motion'
 import { usePlayer, type QueueItem } from '../lib/player'
 import { useVirtualRows } from '../lib/virtual'
 import { Artwork, PlayingBars } from './Artwork'
@@ -59,6 +61,7 @@ const libraryCollator = new Intl.Collator(undefined, { numeric: true, sensitivit
 
 export function DesktopLibraryView() {
   const m = useMessages()
+  const reduced = useReducedMotion()
   const startAlign = useStartAlign()
   const { current, playing, playQueue, toggle, shuffle, toggleShuffle } = usePlayer()
   const [filter, setFilter] = useState('')
@@ -127,15 +130,15 @@ export function DesktopLibraryView() {
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden bg-ink-950">
       {/* Library Header */}
-      <header className="shrink-0 border-b border-fg/[0.06] bg-ink-950/90 px-6 sm:px-8 py-5 backdrop-blur-xl">
+      <header className="shrink-0 px-6 sm:px-8 pt-6 pb-4">
         <div className="mx-auto flex max-w-5xl items-end justify-between gap-4 flex-wrap">
           <div className="min-w-0">
-            <div className="flex items-center gap-2.5">
-              <h1 className="font-display text-2xl font-bold tracking-tight text-ink-100">
+            <div className="flex items-center gap-3">
+              <h1 className="font-display text-3xl font-bold tracking-tight text-ink-100">
                 {m.desktopNav.library}
               </h1>
               {tracks && (
-                <span className="rounded-full bg-lime-flash/15 border border-lime-flash/30 px-2.5 py-0.5 text-micro font-semibold text-lime-flash tabular-nums">
+                <span className="rounded-full border border-fg/[0.1] bg-fg/[0.06] px-2.5 py-0.5 text-micro font-semibold text-ink-200 tabular-nums">
                   {m.player.trackCount(visible.length)}
                 </span>
               )}
@@ -152,7 +155,7 @@ export function DesktopLibraryView() {
                 <button
                   type="button"
                   onClick={() => playAt(0)}
-                  className="flex h-9 items-center gap-1.5 rounded-btn bg-lime-flash px-4 text-mini font-bold text-ink-950 transition hover:bg-lime-soft active:scale-95 shadow-md shadow-lime-flash/20"
+                  className="flex h-9 items-center gap-1.5 rounded-full bg-lime-flash px-4 text-mini font-bold text-lime-ink transition hover:bg-lime-soft active:scale-95"
                 >
                   <Play className="size-3.5 fill-current translate-x-[0.5px]" />
                   <span>{m.player.playAll}</span>
@@ -162,7 +165,7 @@ export function DesktopLibraryView() {
                   onClick={shuffleAll}
                   title={m.player.shuffleAll}
                   aria-label={m.player.shuffleAll}
-                  className="grid size-9 place-items-center rounded-ctl border border-fg/[0.08] bg-fg/[0.03] text-ink-300 transition hover:border-lime-flash/40 hover:text-lime-flash active:scale-95"
+                  className="grid size-9 place-items-center rounded-full border border-fg/[0.09] bg-fg/[0.045] text-ink-200 transition hover:border-fg/[0.16] hover:bg-fg/[0.09] hover:text-ink-100 active:scale-95"
                 >
                   <Shuffle className="size-3.5" />
                 </button>
@@ -170,14 +173,14 @@ export function DesktopLibraryView() {
             )}
 
             {/* Quick Search */}
-            <div className="relative flex h-9 items-center rounded-ctl border border-fg/[0.08] bg-well/30 px-2.5 text-ink-400 focus-within:border-lime-flash/50 focus-within:text-ink-100">
-              <Search className="size-3.5 shrink-0 text-ink-500" />
+            <div className="relative flex h-9 items-center rounded-full border border-fg/[0.09] bg-fg/[0.045] px-3 text-ink-400 focus-within:border-[color:var(--signal,var(--color-lime-flash))] focus-within:text-ink-100">
+              <Search className="size-3.5 shrink-0 text-ink-400" />
               <input
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder={m.player.searchLibrary}
                 dir="auto"
-                className="w-36 sm:w-44 bg-transparent px-2 text-mini text-ink-100 outline-none placeholder:text-ink-500"
+                className="w-36 sm:w-44 bg-transparent px-2 text-mini text-ink-100 outline-none placeholder:text-ink-400"
               />
               {filter && (
                 <button
@@ -196,34 +199,43 @@ export function DesktopLibraryView() {
               onClick={() => void refetch()}
               title={m.player.refresh}
               aria-label={m.player.refresh}
-              className="grid size-9 place-items-center rounded-ctl border border-fg/[0.08] bg-fg/[0.03] text-ink-400 transition hover:border-fg/[0.15] hover:text-ink-100 active:scale-95"
+              className="grid size-9 place-items-center rounded-full border border-fg/[0.09] bg-fg/[0.045] text-ink-300 transition hover:border-fg/[0.16] hover:bg-fg/[0.09] hover:text-ink-100 active:scale-95"
             >
               <RefreshCw className={clsx('size-3.5', isFetching && 'animate-spin')} />
             </button>
           </div>
         </div>
 
-        {/* Sort Controls */}
+        {/* Segmented Frosted Sort Controls */}
         {tracks && tracks.length > 0 && (
-          <div className="mx-auto mt-4 flex max-w-5xl items-center gap-2">
-            <ArrowDownUp className="size-3 text-ink-500 shrink-0" />
-            <div className="flex items-center gap-1.5">
-              {sorts.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  onClick={() => setSort(option.id)}
-                  aria-pressed={sort === option.id}
-                  className={clsx(
-                    'rounded-full px-3 py-1 text-micro font-semibold transition',
-                    sort === option.id
-                      ? 'bg-lime-flash/20 text-lime-flash border border-lime-flash/30'
-                      : 'text-ink-400 hover:bg-fg/[0.05] hover:text-ink-200 border border-transparent',
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
+          <div className="mx-auto mt-4 flex max-w-5xl items-center gap-2.5">
+            <ArrowDownUp className="size-3.5 text-ink-400 shrink-0" />
+            <div className="inline-flex items-center rounded-full border border-fg/[0.08] bg-fg/[0.05] p-1">
+              {sorts.map((option) => {
+                const isSelected = sort === option.id
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => setSort(option.id)}
+                    aria-pressed={isSelected}
+                    className={clsx(
+                      'relative rounded-full px-3.5 py-1 text-micro font-semibold transition-colors',
+                      isSelected ? 'text-ink-100' : 'text-ink-400 hover:text-ink-200',
+                    )}
+                  >
+                    {isSelected && (
+                      <motion.span
+                        layoutId="library-sort-pill"
+                        transition={reduced ? { duration: 0.12 } : SPRING_SNAPPY}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full bg-gradient-to-b from-fg/[0.14] to-fg/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+                      />
+                    )}
+                    <span className="relative z-10">{option.label}</span>
+                  </button>
+                )
+              })}
             </div>
           </div>
         )}
@@ -264,11 +276,11 @@ export function DesktopLibraryView() {
               </button>
             </div>
           ) : visible.length === 0 ? (
-            <div className="flex min-h-[24rem] flex-col items-center justify-center text-center p-8">
-              <div className="grid size-14 place-items-center rounded-2xl border border-fg/[0.08] bg-fg/[0.03] text-ink-400 mb-4 shadow-xl">
-                <ListMusic className="size-6" strokeWidth={1.75} />
+            <div className="mx-auto mt-6 flex max-w-md flex-col items-center justify-center rounded-[24px] border border-fg/[0.09] bg-gradient-to-b from-fg/[0.055] to-fg/[0.02] p-10 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+              <div className="mb-4 grid size-14 place-items-center rounded-2xl border border-fg/[0.1] bg-fg/[0.06] text-ink-200">
+                <ListMusic className="size-6" strokeWidth={1.7} />
               </div>
-              <h2 className="font-display text-base font-bold text-ink-100">
+              <h2 className="font-display text-lg font-bold text-ink-100">
                 {tracks && tracks.length > 0 ? m.palette.empty : m.player.empty}
               </h2>
               {!(tracks && tracks.length > 0) && (
@@ -291,10 +303,10 @@ export function DesktopLibraryView() {
                       key={track.id}
                       style={{ height: ROW_HEIGHT - 8 }}
                       className={clsx(
-                        'group flex items-center gap-2 rounded-panel border pe-3 transition',
+                        'group flex items-center gap-2 rounded-2xl pe-3 transition-colors',
                         active
-                          ? 'border-lime-flash/30 bg-lime-flash/[0.07] shadow-md shadow-shade/40'
-                          : 'border-fg/[0.06] bg-ink-900/60 hover:border-fg/[0.12] hover:bg-ink-900/90',
+                          ? 'border border-fg/[0.1] bg-gradient-to-b from-fg/[0.09] to-fg/[0.045] shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]'
+                          : 'border border-transparent hover:bg-fg/[0.045]',
                       )}
                     >
                       <button

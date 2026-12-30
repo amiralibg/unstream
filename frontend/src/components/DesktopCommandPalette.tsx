@@ -6,6 +6,7 @@ import {
   Library,
   Link2,
   ListMusic,
+  Orbit,
   Search,
   Settings,
 } from 'lucide-react'
@@ -69,6 +70,7 @@ export function DesktopCommandPalette({
     }
 
     const nav: { id: string; label: string; icon: typeof Search; tab: DesktopTab }[] = [
+      { id: 'nav-discover', label: m.desktopNav.discover, icon: Orbit, tab: 'discover' },
       { id: 'nav-search', label: m.desktopNav.search, icon: Search, tab: 'search' },
       {
         id: 'nav-downloads',
@@ -158,7 +160,7 @@ export function DesktopCommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 px-4 pt-[12vh] backdrop-blur-md animate-fade-up"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 px-4 pt-[12vh] backdrop-blur-md"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}

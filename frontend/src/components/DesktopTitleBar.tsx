@@ -86,37 +86,37 @@ export function DesktopTitleBar({ onOpenPalette }: DesktopTitleBarProps) {
       data-tauri-drag-region
       onMouseDown={handleMouseDown}
       className={clsx(
-        'custom-titlebar sticky top-0 z-40 flex h-10 w-full shrink-0 select-none items-center justify-between border-b border-fg/[0.06] bg-ink-950/90 text-xs text-ink-300 backdrop-blur-xl',
+        'custom-titlebar sticky top-0 z-40 flex h-11 w-full shrink-0 select-none items-center justify-between bg-shell text-xs text-ink-300',
         isMac ? 'px-3' : 'ps-3 pe-0',
       )}
     >
       {/* Physical Left Spacer: Offset for macOS traffic lights, or balancing right controls on Windows/Linux */}
       <div
         data-tauri-drag-region
-        className="shrink-0 h-full flex items-center"
+        className={clsx('shrink-0 h-full', !isMac && 'max-sm:hidden')}
         style={{ width: sideWidth }}
       />
 
       {/* Center Search / Command trigger pill */}
       <div
         data-tauri-drag-region
-        className="flex flex-1 items-center justify-center px-4 h-full cursor-default"
+        className="flex min-w-0 flex-1 items-center justify-center px-2 h-full cursor-default sm:px-4"
       >
         {onOpenPalette && (
           <button
             type="button"
             data-no-drag
             onClick={onOpenPalette}
-            className="group flex h-6.5 w-full max-w-sm items-center justify-between gap-2 rounded-full border border-fg/[0.07] bg-fg/[0.035] px-2.5 text-[11px] text-ink-400 shadow-sm transition hover:border-lime-flash/40 hover:bg-fg/[0.06] hover:text-ink-200 active:scale-[0.99]"
+            className="group flex h-8 w-full max-w-md items-center justify-between gap-2 rounded-full border border-fg/[0.09] bg-fg/[0.055] px-3.5 text-xs text-ink-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] transition-colors hover:border-fg/[0.15] hover:bg-fg/[0.09] hover:text-ink-100"
             title={m.desktopNav.commandPaletteHint}
           >
-            <span className="flex items-center gap-1.5 min-w-0 truncate">
-              <Search className="size-3 text-ink-500 transition group-hover:text-lime-flash shrink-0" />
+            <span className="flex items-center gap-2 min-w-0 truncate">
+              <Search className="size-3.5 text-ink-400 transition group-hover:text-ink-100 shrink-0" />
               <span className="truncate" dir="auto">
                 {m.desktopNav.commandPaletteHint}
               </span>
             </span>
-            <kbd className="shrink-0 rounded border border-fg/[0.08] bg-well/30 px-1.5 py-0.5 font-mono text-[9px] font-semibold leading-none text-ink-400">
+            <kbd className="hidden shrink-0 rounded-md border border-fg/[0.09] bg-fg/[0.04] px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink-400 sm:block">
               {isMac ? '⌘K' : 'Ctrl+K'}
             </kbd>
           </button>
@@ -125,7 +125,7 @@ export function DesktopTitleBar({ onOpenPalette }: DesktopTitleBarProps) {
 
       {/* Physical Right Section / Spacer (matching width on both sides to keep center search perfectly centered) */}
       <div
-        className="flex items-center justify-end shrink-0 h-full"
+        className={clsx('flex items-center justify-end shrink-0 h-full', isMac && 'max-sm:hidden')}
         style={{ width: sideWidth }}
         data-tauri-drag-region
       >
