@@ -128,3 +128,11 @@ def test_the_connection_test_is_red_when_youtube_answers_but_will_not_play(monke
     monkeypatch.setattr(ytdlp, "_playability", lambda: REFUSED)
     row = net._check_one("youtube", net._youtube_plays)
     assert not row["ok"] and row["error"] == "bot_check"
+
+
+def test_a_token_provider_is_not_judged_by_a_bare_request(monkeypatch):
+    asked = _sites(monkeypatch, [YT])
+    monkeypatch.setattr(ytdlp, "POT_PROVIDER_URL", "http://provider:4416")
+    monkeypatch.setattr(ytdlp, "_playability", lambda: REFUSED)
+    list(sources.candidates(_track(), []))
+    assert "youtube" in asked

@@ -435,10 +435,11 @@ def probe() -> bool:
     One request, under a second. Finding out by downloading takes yt-dlp a
     search, several clients and their retries: fifteen seconds, paid by the
     first song of the day. Signed-in cookies get past the refusal, so with
-    those in place there is nothing to ask. Returns whether YouTube is usable.
+    those in place there is nothing to ask, and a PO-token provider earns
+    answers this bare request would not get. Returns whether YouTube is usable.
     """
     global _probed
-    if has_cookies():
+    if POT_PROVIDER_URL or has_cookies():
         return not youtube_blocked()
     with _probe_lock:
         if youtube_blocked():
