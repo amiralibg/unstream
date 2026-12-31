@@ -136,12 +136,6 @@ def proxy_generation() -> int:
     return _proxy_gen
 
 
-try:
-    configure(os.getenv("UNSTREAM_PROXY", ""))
-except ValueError:
-    pass  # a malformed saved value must not keep the sidecar from starting
-
-
 # Cache OS-level proxy discovery (_scproxy on macOS / registry on Windows) for
 # a short window so bursts of 11+ parallel search requests don't hammer the OS
 # config daemon on every call. Environment proxy vars are always read live.
@@ -812,3 +806,11 @@ def error_kind(message: str | None) -> str | None:
     if "no full-length match" in text or "no results found" in text or "no audio file" in text or "no video formats" in text:
         return "not_found"
     return "other"
+
+
+# Applied once the rest of the module exists: configure() swaps the connection
+# pool, whose state and _clear_pool() are defined further down this file.
+try:
+    configure(os.getenv("UNSTREAM_PROXY", ""))
+except ValueError:
+    pass  # a malformed saved value must not keep the sidecar from starting
