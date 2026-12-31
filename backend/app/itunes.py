@@ -27,8 +27,7 @@ def is_itunes_url(url: str) -> bool:
 def _get(path: str, **params) -> list[dict]:
     url = f"{_API}{path}?{urlencode(params)}"
     try:
-        raw = net.fetch_bytes(url, timeout=15)
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(net.fetch_steady(url, hedge_after=2.0, attempts=3).decode("utf-8"))
     except URLError as exc:
         raise ProviderError(f"Could not reach iTunes: {exc.reason}") from exc
     except OSError as exc:
@@ -75,8 +74,11 @@ def search(query: str, page: int = 0) -> list[SearchResult]:
     with ThreadPoolExecutor(max_workers=2) as pool:
         songs_fut = pool.submit(_get, "/search", term=query, media="music", entity="song", limit=limit)
         albums_fut = pool.submit(_get, "/search", term=query, media="music", entity="album", limit=limit)
-        songs = songs_fut.result()
-        albums = albums_fut.result()
+    # Either half failing costs that half, not the search.
+    if songs_fut.exception() and albums_fut.exception():
+        raise songs_fut.exception()
+    songs = [] if songs_fut.exception() else songs_fut.result()
+    albums = [] if albums_fut.exception() else albums_fut.result()
 
     for item in songs[offset:]:
         if not item.get("trackViewUrl"):

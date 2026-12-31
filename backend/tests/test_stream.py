@@ -1,13 +1,14 @@
 """Streaming: range bounding, the source cache, and the relay endpoint."""
 
 import io
+import threading
 import time
 import urllib.error
 
 import pytest
 from starlette.testclient import TestClient
 
-from app import main, stream
+from app import main, media, sources, stream, ytdlp
 from app.models import Track
 
 
@@ -136,23 +137,101 @@ def test_endpoint_is_off_on_a_server_even_if_asked_for(monkeypatch):
     assert client.get("/api/recommend", params={"title": "x"}).status_code == 404
 
 
-def test_find_falls_through_sources(monkeypatch):
-    pages = []
+def _candidate(url, score, opens=True):
+    def open_song():
+        if not opens:
+            raise media.MediaError("locked")
+        return _song(url)
 
-    def fake_search(track, exclude, prefix):
-        return f"https://{prefix}/hit"
+    return sources.Candidate(url, score, open_song)
 
-    def fake_extract(page):
-        pages.append(page)
-        if "ytsearch" in page or "own" in page:
-            raise RuntimeError("blocked")
-        return stream.Source(page, {}, "mp3", time.time() + 60)
 
-    monkeypatch.setattr(stream.downloader, "search_source", fake_search)
-    monkeypatch.setattr(stream, "_extract", fake_extract)
-    got = stream._find(_track(source_url="https://own/page"))
-    assert got.url == "https://scsearch5/hit"
-    assert pages == ["https://own/page", "https://ytsearch8/hit", "https://scsearch5/hit"]
+def _song(key="https://soundcloud.com/a/b"):
+    song = media.Song(key, media.Playlist(("i", "1", "2"), (0.0, 10.0, 5.0), "m4a"), start=False)
+    song._data = {0: b"init", 1: b"one-one", 2: b"two"}
+    song._sizes = {i: len(d) for i, d in song._data.items()}
+    media._songs[song.id] = song
+    return song
+
+
+def test_a_sure_match_plays_without_waiting_for_youtube(monkeypatch):
+    never = threading.Event()
+    monkeypatch.setattr(sources, "on_youtube", lambda track: never.wait(5) or [])
+    monkeypatch.setattr(
+        sources, "on_soundcloud", lambda t: [_candidate("https://sc/1", 4.5)]
+    )
+    started = time.monotonic()
+    assert stream._find(_track()).song.key == "https://sc/1"
+    assert time.monotonic() - started < 1
+    never.set()
+
+
+def test_a_doubtful_match_waits_for_youtube_and_is_kept_as_a_fallback(monkeypatch):
+    page = "https://www.youtube.com/watch?v=abcdefghijk"
+    monkeypatch.setattr(sources, "on_youtube", lambda track: [sources.Candidate(page, 3)])
+    monkeypatch.setattr(
+        sources, "on_soundcloud", lambda t: [_candidate("https://sc/1", 3.0)]
+    )
+    monkeypatch.setattr(
+        stream, "_extract", lambda url: stream.Source(url, {}, "m4a", time.time() + 60)
+    )
+    assert stream._find(_track()).url == page
+
+    def refuse(url):
+        raise RuntimeError("Sign in to confirm you're not a bot")
+
+    sources.forget(_track())
+    monkeypatch.setattr(stream, "_extract", refuse)
+    assert stream._find(_track()).song.key == "https://sc/1"
+    assert ytdlp.youtube_blocked()
+
+
+def test_locked_uploads_are_stepped_over(monkeypatch):
+    ytdlp.note_refusal()
+    monkeypatch.setattr(
+        sources,
+        "on_soundcloud",
+        lambda t: [
+            _candidate("https://sc/locked", 4.6, opens=False),
+            _candidate("https://sc/open", 4.5),
+        ],
+    )
+    assert stream._find(_track()).song.key == "https://sc/open"
+
+
+def test_doubtful_uploads_are_tried_when_the_sure_ones_are_locked(monkeypatch):
+    ytdlp.note_refusal()
+    monkeypatch.setattr(
+        sources,
+        "on_soundcloud",
+        lambda t: [
+            _candidate("https://sc/locked", 4.6, opens=False),
+            _candidate("https://sc/doubtful", 3.2),
+        ],
+    )
+    assert stream._find(_track()).song.key == "https://sc/doubtful"
+
+
+def test_a_song_in_pieces_is_served_as_a_playlist(monkeypatch):
+    song = _song()
+    source = stream.Source("", {}, "m4a", time.time() + 60, song=song)
+    monkeypatch.setattr(stream, "_find", lambda track: source)
+    client = TestClient(main.app)
+    params = {"title": "Party", "artist": "ZEDBAZI", "hls": 1}
+
+    # AVFoundation opens with a two-byte range and insists on a 206.
+    probe = client.get("/api/stream", params=params, headers={"Range": "bytes=0-1"})
+    assert probe.status_code == 206 and probe.content == b"#E"
+
+    res = client.get("/api/stream", params=params)
+    assert res.headers["content-type"].startswith("application/vnd.apple.mpegurl")
+    lines = res.text.splitlines()
+    assert f'#EXT-X-MAP:URI="/api/stream/part/{song.id}/0.m4a"' in lines
+    pieces = [line for line in lines if line.startswith("/api")]
+    assert client.get(pieces[0]).content == b"one-one"
+    assert client.get(pieces[1], headers={"Range": "bytes=1-"}).content == b"wo"
+    assert client.get(f"/api/stream/part/{song.id}/9.m4a").status_code == 404
+    assert client.get("/api/stream/part/../../etc/0.m4a").status_code == 404
 
 
 def test_pinned_clients_are_dropped_on_a_youtube_failure(monkeypatch):

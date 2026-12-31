@@ -385,9 +385,24 @@ fn spawn_backend(
         // Marks this process as the desktop shell: bot-check failures name
         // the Settings toggle instead of a server env var.
         .env("UNSTREAM_DESKTOP", "1")
-        // Try the TV client before web: it survives bot checks the web
-        // client no longer does, even on home connections.
-        .env("YTDLP_PLAYER_CLIENTS", "tv,web")
+        // No YTDLP_PLAYER_CLIENTS here. Pinning "tv,web" helped once; since
+        // autumn 2026 both are refused where yt-dlp's own choice works, and
+        // now that yt-dlp updates itself its choice stays current.
+        //
+        // Where a newer yt-dlp is kept between releases of the app, see
+        // `backend/app/engine.py`.
+        .env(
+            "UNSTREAM_ENGINE_DIR",
+            app_data_dir.join("engine").to_str().unwrap_or_default(),
+        )
+        .env(
+            "CACHE_DB_PATH",
+            app_cache_dir.join("cache.db").to_str().unwrap_or_default(),
+        )
+        .env(
+            "UNSTREAM_STREAM_CACHE",
+            app_cache_dir.join("songs").to_str().unwrap_or_default(),
+        )
         .env("DOWNLOAD_WORKERS", "4")
         .env(
             "LYRICS_DB_PATH",

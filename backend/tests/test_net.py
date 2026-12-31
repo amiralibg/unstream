@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from starlette.testclient import TestClient
 
-from app import main, net, ytdlp
+from app import main, net, search, ytdlp
 
 
 class _Origin(BaseHTTPRequestHandler):
@@ -295,7 +295,7 @@ def test_search_that_hears_from_nobody_is_an_error(monkeypatch):
         time.sleep(0.5)
         return []
 
-    monkeypatch.setattr(main, "SEARCH_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(search, "TIMEOUT_SECONDS", 0.05)
     for name in ("deezer", "itunes"):
         monkeypatch.setattr(getattr(main, name), "search", hang)
     monkeypatch.setattr(main.soundcloud, "search", hang)

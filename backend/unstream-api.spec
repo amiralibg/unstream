@@ -1,7 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 import sys
-from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import (
+    collect_all,
+    collect_data_files,
+    collect_submodules,
+    copy_metadata,
+)
 
 _STRIP = sys.platform != "win32"
 
@@ -26,6 +31,17 @@ hiddenimports = [
 datas += collect_data_files("certifi")
 datas += collect_data_files("yt_dlp", includes=["**/*.js"])
 hiddenimports += collect_submodules("yt_dlp")
+# `engine.py` compares versions before importing yt-dlp, so the version has to
+# be readable without it.
+datas += copy_metadata("yt-dlp")
+# A newer yt-dlp runs from the app's data folder on top of this bundle, and may
+# use a corner of the standard library today's does not.
+hiddenimports += [
+    "asyncio", "concurrent.futures", "ctypes.util", "curses", "dataclasses", "email.utils",
+    "fileinput", "graphlib", "html.parser", "http.cookiejar", "importlib.metadata",
+    "importlib.resources", "ipaddress", "netrc", "optparse", "plistlib", "secrets", "statistics",
+    "tomllib", "xml.etree.ElementTree", "zipimport",
+]
 hiddenimports += collect_submodules("mutagen")
 
 # yt-dlp discovers plugins by scanning the `yt_dlp_plugins` namespace package.

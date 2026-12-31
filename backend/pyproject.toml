@@ -12,7 +12,7 @@ dependencies = [
     "fastapi>=0.139.0",
     "mutagen>=1.48.1",
     "uvicorn[standard]>=0.51.0",
-    "yt-dlp>=2026.8.19",
+    "yt-dlp>=2026.12.12",
 ]
 
 [dependency-groups]

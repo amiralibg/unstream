@@ -14,6 +14,14 @@ multiprocessing.freeze_support()
 
 
 def main():
+    # `engine.py` starts this same binary to try out a downloaded yt-dlp in a
+    # process that can fail without consequence.
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-engine":
+        from app import engine
+
+        engine.check(sys.argv[2])
+        return
+
     parser = argparse.ArgumentParser(description="Unstream Desktop Backend")
     parser.add_argument(
         "--host",
@@ -42,6 +50,11 @@ def main():
         os.environ["UNSTREAM_STATIC_DIR"] = args.static_dir
     if args.downloads_dir:
         os.environ["UNSTREAM_DOWNLOADS_DIR"] = args.downloads_dir
+
+    from app import engine
+
+    if updated := engine.activate():
+        print(f"Using yt-dlp {updated}")
 
     import uvicorn
     from app.main import app

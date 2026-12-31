@@ -5,7 +5,14 @@ SoundCloud web API, or yt-dlp (YouTube / SoundCloud) — everything
 downstream (downloader, jobs, API responses) only sees these shapes.
 """
 
+import math
 from dataclasses import dataclass, field
+
+
+def popularity(count: int | None, star: float) -> float:
+    """A follower or play count as 0 to 1, on a log scale. `star` is the count
+    that means everybody knows them."""
+    return min(1.0, math.log10(count + 1) / math.log10(star)) if count else 0.0
 
 
 class ProviderError(Exception):
@@ -53,3 +60,7 @@ class SearchResult:
     cover_url: str | None
     url: str
     source: str = "deezer"  # deezer | itunes | youtube | soundcloud
+    # 0 to 1, how well known the source says this is. Zero means it didn't say.
+    popularity: float = 0.0
+    # How well it answers the search it came from; filled in by search.py.
+    score: float = 0.0

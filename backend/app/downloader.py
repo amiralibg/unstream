@@ -1,20 +1,16 @@
 """Find a track's audio, download it, encode it and tag it.
 
 Pipeline per track:
-  1. If the track already points at a YouTube/SoundCloud page (source_url),
-     download that directly. Otherwise yt-dlp `ytsearch8:` for
-     "<artists> - <title>" and pick the result whose duration is closest to
-     the catalog duration (rejects live versions, hour-long mixes, etc.).
-  2. Download bestaudio. For an mp3 quality, yt-dlp's ffmpeg postprocessor
-     encodes at the requested bitrate (and if it leaves a non-mp3 audio
-     file behind, we convert it ourselves rather than failing). For
-     "original", the upload's own stream is kept as-is — no re-encode.
-  3. Embed tags + album art from the catalog metadata with mutagen, in
+  1. `sources.candidates()` lists the uploads that really are this song, best
+     first: the track's own page if it has one, YouTube, then SoundCloud.
+  2. The first that comes down whole wins. SoundCloud audio is fetched as
+     parallel segments (`media.py`), YouTube's through yt-dlp. For
+     an mp3 quality ffmpeg encodes at the requested bitrate. For "original"
+     the upload's own stream is kept as-is, with no re-encode.
+  3. The file's length is checked against the catalog's, so a thirty-second
+     preview is never called a download.
+  4. Tags + album art from the catalog metadata go in with mutagen, in
      whatever tag format the resulting container speaks.
-
-Retries exclude the exact video that just failed, and the final attempt
-searches SoundCloud instead of YouTube, so one broken upload never sinks
-the track.
 """
 
 import base64
@@ -28,9 +24,9 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
-from . import analytics, lyrics, net, ytdlp
+from . import analytics, lyrics, matching, media, net, sources, ytdlp
 from .models import Track
-from .ytdlp import base_opts, bot_check_message
+from .ytdlp import base_opts
 
 # Background pool for overlapping lyrics + cover fetching with audio downloads
 # so slow metadata/lyrics calls never stall the scarce download workers.
@@ -42,18 +38,16 @@ _COVER_CACHE_TTL = 900.0
 _cover_lock = threading.Lock()
 _cover_cache: collections.OrderedDict[str, tuple[float, bytes | None]] = collections.OrderedDict()
 
-# A candidate must be within this many seconds of the catalog duration.
-MAX_DURATION_DRIFT = 20
-
 # What the user can ask for. The mp3 values are lame bitrates in kbps; the
 # source upload is already lossy, so 320 adds no detail — it just stops the
-# re-encode from throwing more away. "original" skips the encode entirely
-# and keeps the upload's own m4a/opus stream: the best fidelity available,
-# at the cost of a format not every device plays.
+# re-encode from throwing more away. "original" skips the encode entirely and
+# keeps the upload's own stream, which is both the best fidelity available and
+# the fastest: the encode is often longer than the download. It asks for m4a
+# first, because that is the one every phone, car and player reads.
 BITRATES = ("128", "192", "320")
 ORIGINAL = "original"
 QUALITIES = (*BITRATES, ORIGINAL)
-DEFAULT_QUALITY = "192"
+DEFAULT_QUALITY = ORIGINAL
 
 # Extensions the manual ffmpeg fallback will happily convert.
 _AUDIO_EXTS = {".webm", ".m4a", ".opus", ".ogg", ".aac", ".wav", ".flac", ".mp4"}
@@ -61,16 +55,6 @@ _AUDIO_EXTS = {".webm", ".m4a", ".opus", ".ogg", ".aac", ".wav", ".flac", ".mp4"
 
 class DownloadError(Exception):
     pass
-
-
-# YouTube's answer to an address it doesn't trust. It arrives at the
-# playability check, before a PO token is asked for and before a challenge
-# exists to solve, so neither the provider nor the solver in app/ytdlp.py ever
-# gets a turn — only a cookie gets past it. The sentence the user reads comes
-# from ytdlp.bot_check_message(), which names the fix available where they are.
-_BOT_CHECK_RE = re.compile(
-    r"Sign in to confirm you.{0,3}re not a bot|LOGIN_REQUIRED|The page needs to be reloaded", re.IGNORECASE
-)
 
 
 class Cancelled(Exception):
@@ -123,54 +107,6 @@ def _clean_partials(dest: Path, keep_part: bool = False) -> None:
         path.unlink(missing_ok=True)
 
 
-def _pick_candidate(entries: list[dict], target_seconds: float) -> dict:
-    """Pick the search result whose duration best matches the catalog's."""
-    if target_seconds <= 0:
-        if entries:
-            return entries[0]
-        raise DownloadError("No results found")
-    scored = []
-    for entry in entries:
-        duration = entry.get("duration")
-        if not duration:
-            continue
-        drift = abs(duration - target_seconds)
-        if drift <= MAX_DURATION_DRIFT:
-            scored.append((drift, entry))
-    if scored:
-        return min(scored, key=lambda pair: pair[0])[1]
-    if entries:
-        # Nothing within tolerance — fall back to the top result.
-        return entries[0]
-    raise DownloadError("No results found")
-
-
-def search_source(
-    track: Track, exclude: set[str] = frozenset(), prefix: str = "ytsearch8"
-) -> str:
-    """Return the URL of the best-matching upload on YouTube or SoundCloud.
-
-    `exclude` holds URLs that already failed for this track (e.g. a 403);
-    a retry then picks the next-best candidate instead of hitting the same
-    broken upload again. `prefix` selects the site: ytsearchN / scsearchN.
-    """
-    from yt_dlp import YoutubeDL
-
-    opts = base_opts(
-        include_cookies=False,  # flat search never needs browser cookie decryption
-        extract_flat=True,  # metadata only, don't resolve each video
-        noplaylist=True,
-        retries=3,
-        socket_timeout=15,
-    )
-    with YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(f"{prefix}:{track.query}", download=False)
-    entries = [e for e in (info.get("entries") or []) if e]
-    usable = [e for e in entries if e.get("url") not in exclude] or entries
-    chosen = _pick_candidate(usable, track.duration_ms / 1000)
-    return chosen["url"]
-
-
 def _run_ffmpeg(args: list[str], produced: Path, what: str) -> None:
     proc = subprocess.run(
         ["ffmpeg", "-y", *args, str(produced)], capture_output=True, timeout=300
@@ -181,12 +117,19 @@ def _run_ffmpeg(args: list[str], produced: Path, what: str) -> None:
         raise DownloadError(f"ffmpeg {what} failed: {' '.join(tail)}")
 
 
-def _ffmpeg_convert(source: Path, mp3: Path, bitrate: str = DEFAULT_QUALITY) -> None:
+def _ffmpeg_convert(source: Path, mp3: Path, bitrate: str = "192") -> None:
     _run_ffmpeg(
         ["-i", str(source), "-vn", "-codec:a", "libmp3lame", "-b:a", f"{bitrate}k"],
         mp3,
         "conversion",
     )
+
+
+def remux(source: Path, out: Path) -> None:
+    """Joined segments are a fragmented file; a copy-codec pass makes it an
+    ordinary one that seeks properly and can carry tags. Nothing is re-encoded."""
+    flags = ["-movflags", "+faststart"] if out.suffix == ".m4a" else []
+    _run_ffmpeg(["-i", str(source), "-vn", "-codec:a", "copy", *flags], out, "remux")
 
 
 def _downloaded_audio(dest: Path) -> Path | None:
@@ -254,7 +197,6 @@ def download_audio(
     uninterruptible until the whole file is down.
     """
 
-    from yt_dlp import YoutubeDL
     from yt_dlp.utils import DownloadCancelled
 
     def hook(status: dict) -> None:
@@ -270,7 +212,12 @@ def download_audio(
     is_soundcloud = "soundcloud.com" in url
     opts = base_opts(
         include_cookies=not is_soundcloud,
-        format="bestaudio/best",
+        # Never a "preview" stream: SoundCloud lists its thirty-second clips
+        # beside the real thing, and with the song locked they are all there is.
+        format=(
+            "bestaudio[ext=m4a][format_id!*=preview]/bestaudio[format_id!*=preview]"
+            "/best[format_id!*=preview]"
+        ),
         outtmpl=str(dest) + ".%(ext)s",
         noplaylist=True,
         retries=5,
@@ -316,6 +263,45 @@ def download_audio(
     raise DownloadError("no audio file was produced")
 
 
+def _download_song(
+    song: media.Song,
+    dest: Path,
+    on_progress: Callable[[float], None],
+    quality: str,
+    should_cancel: Callable[[], bool] | None,
+) -> Path:
+    """A song arriving in segments, into `dest` at `quality`."""
+    raw = song.write_to(
+        _with_ext(dest, "part"), on_progress, lambda: _stop_if_cancelled(should_cancel)
+    )
+    try:
+        if quality != ORIGINAL:
+            out = _with_ext(dest, "mp3")
+            _ffmpeg_convert(raw, out, quality)
+        else:
+            out = _with_ext(dest, song.playlist.ext)
+            remux(raw, out)
+    finally:
+        raw.unlink(missing_ok=True)
+    _stop_if_cancelled(should_cancel)
+    return out
+
+
+def _audio_seconds(path: Path) -> float:
+    from mutagen import File as MutagenFile
+
+    try:
+        return float(MutagenFile(path).info.length)
+    except Exception:  # noqa: BLE001 — unreadable means unknown, not short
+        return 0.0
+
+
+def _require_whole_song(path: Path, track: Track) -> None:
+    seconds = _audio_seconds(path)
+    if seconds and not matching.is_full_length(track, seconds):
+        raise DownloadError(f"That upload is only a {seconds:.0f}-second clip")
+
+
 def _cover_bytes(track: Track) -> bytes | None:
     url = track.cover_url
     if not url:
@@ -327,7 +313,7 @@ def _cover_bytes(track: Track) -> bytes | None:
             _cover_cache.move_to_end(url)
             return hit[1]
     try:
-        data = net.fetch_bytes(url, timeout=10)
+        data = net.fetch_steady(url, timeout=8, attempts=3)
     except OSError:
         data = None  # cover art is nice-to-have
     with _cover_lock:
@@ -494,11 +480,42 @@ def _find_lyrics(track: Track) -> lyrics.Lyrics | None:
     return result
 
 
+# How long a finished song waits for its lyrics. They start loading with the
+# audio, so they are nearly always there first; past this the song is worth
+# more than the words, which the app looks up again when someone opens them.
+_LYRICS_PATIENCE = 6.0
+
+
+def _settled(future: Future | None, timeout: float):
+    if future is None:
+        return None
+    try:
+        return future.result(timeout=timeout)
+    except Exception:  # noqa: BLE001 — art and words are extras, late or not
+        return None
+
+
+def _fetch(
+    candidate: sources.Candidate,
+    dest: Path,
+    on_progress: Callable[[float], None],
+    quality: str,
+    should_cancel: Callable[[], bool] | None,
+) -> Path:
+    if candidate.open is not None:
+        return _download_song(candidate.open(), dest, on_progress, quality, should_cancel)
+    return download_audio(candidate.url, dest, on_progress, quality, should_cancel)
+
+
+# Rounds over every source when the connection itself keeps failing, and the
+# pause before each: long enough for a VPN to reconnect.
+_ROUND_PAUSES = (0, 3, 10)
+
+
 def download_track(
     track: Track,
     out_dir: Path,
     on_progress: Callable[[str, float], None],
-    attempts: int = 4,
     filename: str | None = None,
     quality: str = DEFAULT_QUALITY,
     on_source: Callable[[str, int], None] | None = None,
@@ -513,8 +530,7 @@ def download_track(
     kbps or "original"; see QUALITIES.
 
     `on_source` is told which upload each attempt settled on, and which
-    attempt it was — the only place that knows whether a track came from
-    its own page, from YouTube search, or from the SoundCloud last resort.
+    attempt it was.
 
     `embed_lyrics` toggles the best-effort lyric lookup that runs during
     tagging; its failure is swallowed by `_find_lyrics`, so lyrics can never
@@ -522,12 +538,9 @@ def download_track(
 
     `should_cancel` makes the whole pipeline abandonable: it is polled between
     attempts and while bytes move, and raises `Cancelled` rather than a
-    `DownloadError`, so the retry loop below cannot mistake being called off
-    for a broken upload and go looking for another one. Partial files are
-    cleaned up on the way out — a cancelled download leaves nothing behind.
-
-    Attempt order: the track's own source page if it has one, then YouTube
-    search (excluding failed uploads), then SoundCloud as the last resort.
+    `DownloadError`, so the loop below cannot mistake being called off for a
+    broken upload and go looking for another one. Partial files are cleaned up
+    on the way out — a cancelled download leaves nothing behind.
     """
     if quality not in QUALITIES:
         raise DownloadError(f"Unsupported quality: {quality}")
@@ -538,14 +551,8 @@ def download_track(
     if shutil.which("ffmpeg") is None:
         raise DownloadError("ffmpeg is not installed or not on PATH")
 
-    failed_urls: set[str] = set()
-    last_error: Exception | None = None
-    last_url: str | None = None
-    bot_checked = False
-
-    # Prefetch cover art & lyrics concurrently with search + audio download so
-    # slow metadata/lyrics lookups finish while bytes are transferring instead
-    # of stalling the download worker afterwards.
+    # Cover art and lyrics load beside the audio, so slow lookups finish while
+    # bytes are moving instead of holding the worker afterwards.
     cover_future: Future[bytes | None] | None = (
         _meta_pool.submit(_cover_bytes, track) if track.cover_url else None
     )
@@ -553,81 +560,101 @@ def download_track(
         _meta_pool.submit(_find_lyrics, track) if embed_lyrics else None
     )
 
-    attempt = 0
-    skip_sleep = False
-    while attempt < attempts:
-        if attempt and not skip_sleep:
-            on_progress("retrying", 0.0)
-            time.sleep(2 * attempt)
-        skip_sleep = False
-        url = None
-        try:
-            # Inside the try, so a cancellation between attempts leaves through
-            # the same cleanup as one mid-transfer: the attempt that just failed
-            # has partials of its own.
+    problems: list[Exception] = []
+    tried = 0
+    refused = False
+    audio: Path | None = None
+    try:
+        for round_no, pause in enumerate(_ROUND_PAUSES):
+            if round_no:
+                on_progress("retrying", 0.0)
+                _pause(pause, should_cancel)
+            problems = []
             _stop_if_cancelled(should_cancel)
             on_progress("searching", 0.0)
-            if attempt == 0 and track.source_url:
-                url = track.source_url
-            elif attempt == attempts - 1:
-                url = search_source(track, exclude=failed_urls, prefix="scsearch5")
-            else:
-                url = search_source(track, exclude=failed_urls, prefix="ytsearch8")
-
-            if on_source:
-                on_source(url, attempt + 1)
-            # Only preserve .part files when retrying the exact same URL.
-            _clean_partials(dest, keep_part=attempt > 0 and url == last_url)
-            last_url = url
-            on_progress("downloading", 0.0)
-            audio = download_audio(
-                url,
-                dest,
-                lambda frac: on_progress("downloading", frac),
-                quality,
-                should_cancel,
-            )
-
-            on_progress("tagging", 1.0)
-            found = lyrics_future.result() if lyrics_future is not None else None
-            cover = cover_future.result() if cover_future is not None else None
-            embed_tags(
-                audio,
-                track,
-                found.plain if found else None,
-                cover=cover,
-                _cover_fetched=True,
-            )
-            if found and found.synced:
-                _write_lrc(audio, found.synced)
-            return audio
-        except Cancelled:
-            # Whatever came down is half a song nobody asked to keep, and the
-            # stem is reused verbatim on a later download of the same track —
-            # a leftover .part is what makes yt-dlp resume into a broken file.
-            _clean_partials(dest)
-            raise
-        except Exception as exc:
-            last_error = exc
-            if _BOT_CHECK_RE.search(str(exc)):
-                bot_checked = True
-                # YouTube bot-checks are IP/session-level: skip remaining
-                # YouTube attempts and jump straight to the SoundCloud fallback
-                # without wasting retry backoff seconds.
-                if attempt < attempts - 1:
-                    attempt = attempts - 1
-                    skip_sleep = True
-                    if url:
-                        failed_urls.add(url)
+            for candidate in sources.candidates(track, problems):
+                _stop_if_cancelled(should_cancel)
+                tried += 1
+                if on_source:
+                    on_source(candidate.url, tried)
+                _clean_partials(dest)
+                on_progress("downloading", 0.0)
+                try:
+                    audio = _fetch(
+                        candidate,
+                        dest,
+                        lambda frac: on_progress("downloading", frac),
+                        quality,
+                        should_cancel,
+                    )
+                    _require_whole_song(audio, track)
+                except Cancelled:
+                    raise
+                except Exception as exc:  # noqa: BLE001 — on to the next upload
+                    audio = None
+                    problems.append(exc)
+                    if ytdlp.is_refusal(exc):
+                        ytdlp.note_refusal()
+                    if candidate.url == sources.remembered(track):
+                        sources.forget(track)
+                    on_progress("searching", 0.0)
                     continue
-            if url:
-                failed_urls.add(url)
-        attempt += 1
-    # The last attempt searches SoundCloud, so `last_error` is whatever that
-    # unrelated upload happened to say — "This video is DRM protected", most
-    # often. Reporting it verbatim hides the one cause an operator can act on.
-    if bot_checked:
-        raise DownloadError(bot_check_message()) from last_error
-    raise DownloadError(
-        f"Failed after {attempts} attempts: {last_error}"
-    ) from last_error
+                if ytdlp.is_youtube_url(candidate.url):
+                    ytdlp.note_success()
+                sources.remember(track, candidate.url)
+                break
+            refused = refused or any(ytdlp.is_refusal(p) for p in problems)
+            if audio is not None:
+                break
+            # Only a broken connection is worth another round. A song that is
+            # nowhere will still be nowhere in ten seconds.
+            if not any(net.error_kind(str(p)) == "network" for p in problems):
+                break
+    except Cancelled:
+        # Whatever came down is half a song nobody asked to keep, and the stem
+        # is reused verbatim on a later download of the same track.
+        _clean_partials(dest)
+        raise
+
+    if audio is None:
+        _clean_partials(dest)
+        raise _failure(problems, refused or ytdlp.youtube_blocked())
+
+    on_progress("tagging", 1.0)
+    found = _settled(lyrics_future, _LYRICS_PATIENCE)
+    cover = _settled(cover_future, _LYRICS_PATIENCE)
+    try:
+        embed_tags(audio, track, found.plain if found else None, cover=cover, _cover_fetched=True)
+    except Exception:  # noqa: BLE001
+        pass  # an unlabelled song is still the song
+    if found and found.synced:
+        _write_lrc(audio, found.synced)
+    return audio
+
+
+def _pause(seconds: float, should_cancel: Callable[[], bool] | None) -> None:
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        _stop_if_cancelled(should_cancel)
+        time.sleep(0.2)
+
+
+def _failure(problems: list[Exception], refused: bool) -> DownloadError:
+    """The one cause worth reporting, out of everything that went wrong.
+
+    Several sources failing leaves several messages, and the last is rarely the
+    useful one. A dead connection explains all the others; YouTube's refusal
+    has a setting that fixes it; and only then is the song simply not there.
+    """
+    network = next((p for p in problems if net.error_kind(str(p)) == "network"), None)
+    if network is not None:
+        error = DownloadError(str(network))
+        error.__cause__ = network
+    elif refused:
+        error = DownloadError(ytdlp.bot_check_message())
+    else:
+        detail = f" ({problems[-1]})" if problems else ""
+        error = DownloadError(f"No full-length match for this song was found{detail}")
+    if problems and error.__cause__ is None:
+        error.__cause__ = problems[-1]
+    return error

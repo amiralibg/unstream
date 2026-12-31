@@ -14,10 +14,9 @@ import time
 import uuid
 import zipfile
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import asdict
-from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote, urlparse
@@ -35,6 +34,7 @@ from . import (
     discovery,
     downloader,
     embed,
+    engine,
     itunes,
     jobs,
     library,
@@ -47,11 +47,8 @@ from . import (
     stream,
     ytdlp,
 )
-from .models import Collection, ProviderError, SearchResult, Track
-
-# Every provider here is keyless and free — no accounts, no API credentials.
-SEARCH_TIMEOUT_SECONDS = 20
-
+from . import search as search_engine
+from .models import Collection, ProviderError, Track
 
 class _TTLCache:
     """Small thread-safe bounded LRU+TTL cache for metadata calls."""
@@ -87,8 +84,7 @@ class _TTLCache:
             self._data.clear()
 
 
-_resolve_cache = _TTLCache(maxsize=256, ttl=180.0)
-_search_cache = _TTLCache(maxsize=128, ttl=90.0)
+_resolve_cache = _TTLCache(maxsize=256, ttl=600.0)
 _artist_cache = _TTLCache(maxsize=128, ttl=300.0)
 
 
@@ -136,116 +132,20 @@ def provider_of(url: str) -> str:
     return "unknown"
 
 
-def _squash(text: str) -> str:
-    """Lowercase, strip punctuation, collapse whitespace — for comparing."""
-    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
-
-
-def dedup_key(result: SearchResult) -> str:
-    """Identity of a result across providers: kind + name + lead artist.
-
-    Sent to the client too, so it can drop cross-page duplicates that no
-    single page could have caught on its own.
-    """
-    artist = _squash(result.subtitle.split("·")[0])
-    return f"{result.kind}:{_squash(result.name).replace(' ', '')}:{artist.replace(' ', '')}"
-
-
-# Catalog APIs carry cleaner metadata than raw user uploads, so an otherwise
-# equal match from Deezer outranks the same song ripped to YouTube.
-_SOURCE_WEIGHT = {"deezer": 1.0, "itunes": 0.97, "soundcloud": 0.9, "youtube": 0.87}
-
-
-def relevance(result: SearchResult, query: str) -> float:
-    """0–1 score for how well a result answers the query.
-
-    Compared against the name alone *and* against "name + artist", because
-    people search both ways ("bohemian rhapsody" and "queen bohemian").
-    """
-    q = _squash(query)
-    name = _squash(result.name)
-    both = f"{name} {_squash(result.subtitle)}".strip()
-
-    score = max(
-        SequenceMatcher(None, q, name).ratio(),
-        SequenceMatcher(None, q, both).ratio(),
-    )
-    if name == q:
-        score = 1.0
-    elif name.startswith(q):
-        score = max(score, 0.93)
-    elif q in name:
-        score = max(score, 0.86)
-    # Every word of the query appears somewhere in the title or the artist.
-    tokens = set(q.split())
-    if tokens and tokens <= set(both.split()):
-        score = max(score, 0.8)
-
-    return score * _SOURCE_WEIGHT.get(result.source, 0.85)
-
-
-def search_any(query: str, page: int = 0) -> tuple[list[SearchResult], bool]:
-    """Fan out to every free source in parallel and merge one page of results.
-
-    Each provider pages independently (page N asks each for its own Nth
-    slice), near-duplicates keep only the higher-quality hit, and what
-    survives is ordered by relevance rather than by which provider answered
-    first. A slow or failing source never blocks the others.
-
-    Returns the page plus whether it's worth asking for another one.
-    """
-    def soundcloud_search(q: str, p: int) -> list[SearchResult]:
-        try:
-            return soundcloud.search(q, p)  # full parity: tracks/people/albums/sets
-        except Exception:
-            return ytdlp.search_soundcloud(q, p)  # fallback: tracks only
-
-    UNSTREAM_YOUTUBE_DISABLED = os.getenv("UNSTREAM_YOUTUBE_DISABLED", "").lower() in (
-        "1",
-        "true",
-        "yes",
-    )
-    providers = [deezer.search, itunes.search, soundcloud_search]
-    if not UNSTREAM_YOUTUBE_DISABLED:
-        providers.append(ytdlp.search_youtube)
-
-    pool = ThreadPoolExecutor(max_workers=len(providers))
-    futures = [pool.submit(p, query, page) for p in providers]
-    wait(futures, timeout=SEARCH_TIMEOUT_SECONDS)
-    # Don't block on stragglers — abandon anything still running.
-    pool.shutdown(wait=False, cancel_futures=True)
-
-    merged: list[SearchResult] = []
-    seen: set[str] = set()
-    errors: list[Exception] = []
-    for future in futures:
-        if not future.done():
-            # Counted as a failure, so a search where every source hung says
-            # it could not reach them instead of "no results".
-            errors.append(TimeoutError("timed out"))
-            continue
-        if future.exception():
-            errors.append(future.exception())
-            continue
-        for result in future.result():
-            key = dedup_key(result)
-            if key in seen:
-                continue
-            seen.add(key)
-            merged.append(result)
-
-    if not merged and errors:
-        raise ProviderError(f"Search failed: {errors[0]}")
-
-    merged.sort(key=lambda r: relevance(r, query), reverse=True)
-    # Nothing came back for this page, so there is nothing deeper either.
-    return merged, bool(merged)
+# The names the rest of this module, and its tests, know search by.
+dedup_key = search_engine.dedup_key
+relevance = search_engine.relevance
+search_any = search_engine.search
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     analytics.start()
     jobs.start_sweeper()
+    if ytdlp.is_desktop():
+        # One person, who is about to search for something.
+        search_engine.warm()
+        engine.update_in_background()
     yield
 
 
@@ -376,7 +276,6 @@ def _unreachable(exc: OSError) -> HTTPException:
 
 
 _DEFAULT_RESOLVE_ANY = resolve_any
-_DEFAULT_SEARCH_ANY = search_any
 _DEFAULT_DEEZER_ARTIST = deezer.artist
 
 
@@ -390,18 +289,6 @@ def _resolve_cached(url: str) -> Collection:
     if resolve_any is _DEFAULT_RESOLVE_ANY:
         _resolve_cache.set(key, col)
     return col
-
-
-def _search_cached(query: str, page: int) -> tuple[list[SearchResult], bool]:
-    key = (query.lower(), page, os.getenv("UNSTREAM_YOUTUBE_DISABLED", ""))
-    if search_any is _DEFAULT_SEARCH_ANY:
-        hit = _search_cache.get(key)
-        if hit is not None:
-            return hit
-    res = search_any(query, page)
-    if search_any is _DEFAULT_SEARCH_ANY and res[0]:
-        _search_cache.set(key, res)
-    return res
 
 
 def _artist_cached(artist_id: str) -> dict:
@@ -424,7 +311,7 @@ def search(request: Request, q: str, page: int = 0) -> dict:
         raise HTTPException(status_code=400, detail="Bad page number")
     limits.enforce("search", request)
     try:
-        results, has_more = _search_cached(q, page)
+        results, has_more = search_any(q, page)
     except ProviderError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     # Only the first page counts as "a search" — infinite scroll would
@@ -442,6 +329,56 @@ def search(request: Request, q: str, page: int = 0) -> dict:
         "page": page,
         "has_more": has_more,
     }
+
+
+@app.get("/api/search/stream")
+def search_stream(request: Request, q: str, page: int = 0) -> StreamingResponse:
+    """The same page as `/api/search`, one JSON line per round of answers.
+
+    Every line is a complete, ranked page, so a reader that shows only the
+    latest one is always right. The last has `done`; if nothing could be
+    reached it carries `error` instead, since the status line is long gone.
+    """
+    q = q.strip()
+    if not q:
+        raise HTTPException(status_code=400, detail="Empty search query")
+    if page < 0:
+        raise HTTPException(status_code=400, detail="Bad page number")
+    limits.enforce("search", request)
+    visitor = limits.visitor(request)
+
+    def lines() -> Iterator[str]:
+        count = 0
+        try:
+            for got in search_engine.stream(q, page):
+                count = len(got.results)
+                yield json.dumps(
+                    {
+                        "results": [asdict(r) | {"dedup_key": dedup_key(r)} for r in got.results],
+                        "page": page,
+                        "has_more": got.has_more,
+                        "done": got.done,
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ) + "\n"
+        except ProviderError as exc:
+            yield json.dumps({"error": str(exc), "done": True}) + "\n"
+            return
+        if page == 0:
+            analytics.record(
+                "search",
+                visitor=visitor,
+                detail="hit" if count else "empty",
+                label=" ".join(q.lower().split()),
+                value=count,
+            )
+
+    return StreamingResponse(
+        lines(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/artist/{artist_id}")
@@ -1228,6 +1165,7 @@ def stream_track(
     album: str = Query("", max_length=500),
     duration_ms: int = 0,
     source_url: str = Query("", max_length=2000),
+    hls: bool = False,
 ) -> Response:
     """Full-length playback of a song that is not on disk.
 
@@ -1235,6 +1173,8 @@ def stream_track(
     result, an album, a playlist entry — can be played with nothing saved
     first. HEAD resolves the song and answers without a body, which is how
     the player warms up the next song in the queue while this one plays.
+    `hls=1` says the webview can play a playlist, so a song that arrives in
+    pieces may start on the first of them.
     """
     if not stream.enabled():
         raise HTTPException(status_code=404, detail="Streaming is not enabled here")
@@ -1253,7 +1193,7 @@ def stream_track(
             return Response(
                 headers={"Accept-Ranges": "bytes", "Content-Type": source.media_type}
             )
-        relay = stream.open_relay(track, request.headers.get("range"))
+        relay = stream.open_relay(track, request.headers.get("range"), hls=hls)
     except stream.StreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except OSError as exc:
@@ -1262,6 +1202,23 @@ def stream_track(
         if getattr(exc, "code", None) == 416:
             return Response(status_code=416)
         raise HTTPException(status_code=502, detail=f"Could not reach the audio host: {exc}")
+    return StreamingResponse(relay.body, status_code=relay.status, headers=relay.headers)
+
+
+@app.get("/api/stream/part/{song_id}/{name}")
+def stream_part(request: Request, song_id: str, name: str) -> Response:
+    """One piece of a song being played from a playlist `/api/stream` gave out."""
+    if not stream.enabled():
+        raise HTTPException(status_code=404, detail="Streaming is not enabled here")
+    index = name.partition(".")[0]
+    if not index.isdigit():
+        raise HTTPException(status_code=404, detail="No such piece")
+    try:
+        relay = stream.open_part(song_id, int(index), request.headers.get("range"))
+    except IndexError as exc:
+        raise HTTPException(status_code=404, detail="No such piece") from exc
+    except stream.StreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return StreamingResponse(relay.body, status_code=relay.status, headers=relay.headers)
 
 
