@@ -48,7 +48,7 @@ function Row({
           {item.title}
         </span>
         <span
-          className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-ink-400"
+          className="mt-0.5 flex items-center gap-1 truncate text-micro text-ink-400"
           dir="auto"
         >
           {item.online && (
@@ -114,7 +114,7 @@ function QueueBody({ onClose, showHandle }: { onClose: () => void; showHandle?: 
           setDragOver(null)
         }}
         className={clsx(
-          'group flex items-center gap-2 rounded-xl p-2 transition-colors',
+          'group flex items-center gap-2 rounded-btn p-2 transition-colors',
           dragOver === slot && dragFrom !== slot
             ? 'bg-fg/[0.08] ring-1 ring-fg/20'
             : 'hover:bg-fg/[0.045]',
@@ -177,16 +177,16 @@ function QueueBody({ onClose, showHandle }: { onClose: () => void; showHandle?: 
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
         {current && (
           <>
-            <p className="px-2 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+            <p className="px-2 pb-1.5 pt-1 text-micro font-semibold uppercase tracking-wider text-ink-400">
               {m.player.nowPlaying}
             </p>
-            <div className="flex items-center gap-3 rounded-xl bg-fg/[0.06] p-2">
+            <div className="flex items-center gap-3 rounded-btn bg-fg/[0.06] p-2">
               <Row item={current} active playing={playing} />
             </div>
           </>
         )}
 
-        <p className="px-2 pb-1.5 pt-4 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+        <p className="px-2 pb-1.5 pt-4 text-micro font-semibold uppercase tracking-wider text-ink-400">
           {m.player.upNext}
         </p>
         {mine.length === 0 ? (
@@ -196,7 +196,7 @@ function QueueBody({ onClose, showHandle }: { onClose: () => void; showHandle?: 
         )}
 
         <div className="mt-4 flex items-center justify-between gap-2 border-t border-fg/[0.06] px-2 pt-4">
-          <p className="min-w-0 truncate text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+          <p className="min-w-0 truncate text-micro font-semibold uppercase tracking-wider text-ink-400">
             {m.player.autoplay.section}
           </p>
           <AutoplayToggle hideLabel className="shrink-0" />
@@ -227,7 +227,7 @@ export function DockedQueueRail({ onClose }: { onClose: () => void }) {
       animate={reduced ? { opacity: 1 } : { width: 320, opacity: 1 }}
       exit={reduced ? { opacity: 0 } : { width: 0, opacity: 0 }}
       transition={reduced ? { duration: 0.14 } : SPRING_SHEET}
-      className="desktop-content hidden h-full shrink-0 overflow-hidden sm:me-2 sm:mb-2 sm:rounded-[22px] lg:block"
+      className="desktop-content hidden h-full shrink-0 overflow-hidden sm:me-2 sm:mb-2 sm:rounded-panel lg:block"
     >
       <div className="flex h-full w-[320px] flex-col bg-panel">
         <QueueBody onClose={onClose} />
@@ -270,7 +270,7 @@ export function QueuePanel({ onClose }: { onClose: () => void }) {
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={{ top: 0.05, bottom: 0.5 }}
           onDragEnd={handleDragEnd}
-          className="relative z-10 flex max-h-[78dvh] w-full flex-col overflow-hidden rounded-t-[26px] border-t border-fg/[0.1] bg-ink-900 pb-[env(safe-area-inset-bottom)] shadow-2xl"
+          className="relative z-10 flex max-h-[78dvh] w-full flex-col overflow-hidden rounded-t-panel border-t border-fg/[0.1] bg-ink-900 pb-[env(safe-area-inset-bottom)] shadow-2xl"
         >
           <QueueBody onClose={onClose} showHandle />
         </motion.aside>
@@ -286,7 +286,7 @@ export function QueuePanel({ onClose }: { onClose: () => void }) {
       animate={{ opacity: 1, x: 0, scale: 1 }}
       exit={reduced ? { opacity: 0 } : { opacity: 0, x: 14, scale: 0.985 }}
       transition={reduced ? { duration: 0.15 } : SPRING_SHEET}
-      className="fixed bottom-[5.25rem] end-3 top-12 z-50 flex w-[21.5rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[22px] border border-fg/[0.08] bg-panel/96 shadow-2xl shadow-shade/60 backdrop-blur-xl"
+      className="fixed bottom-[5.25rem] end-3 top-12 z-50 flex w-[21.5rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-panel border border-fg/[0.08] bg-panel/96 shadow-2xl shadow-shade/60 backdrop-blur-xl"
     >
       <QueueBody onClose={onClose} />
     </motion.aside>,

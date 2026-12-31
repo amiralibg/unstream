@@ -789,6 +789,7 @@ def _search(
                 cover_url=_thumbnail(entry),
                 url=_entry_url(entry),
                 source=source,
+                duration_ms=int(float(duration or 0) * 1000),
             )
         )
     return results

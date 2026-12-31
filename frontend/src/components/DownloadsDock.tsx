@@ -642,7 +642,7 @@ export function DownloadsDock() {
       {panelOpen && isWide && (
         <section
           aria-label={m.dock.heading}
-          className="flex w-[min(24rem,calc(100vw-2.5rem))] animate-fade-up flex-col overflow-hidden rounded-[24px] border border-fg/[0.12] bg-ink-900/95 shadow-[0_24px_60px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-2xl"
+          className="flex w-[min(24rem,calc(100vw-2.5rem))] animate-fade-up flex-col overflow-hidden rounded-panel border border-fg/[0.12] bg-ink-900/95 shadow-[0_24px_60px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-2xl"
         >
           <header className="flex items-center justify-between border-b border-fg/[0.08] px-4 py-3">
             <h2 className="text-micro font-semibold text-ink-400">{m.dock.heading}</h2>

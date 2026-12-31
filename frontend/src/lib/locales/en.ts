@@ -126,9 +126,9 @@ const en = {
     featureLocalTitle: '100% Local & Private',
     featureLocalDesc:
       'Runs completely on your machine. No accounts, no sign-ups, and no intermediate servers touching your audio.',
-    featureAudioTitle: 'Lossless & 320 kbps',
+    featureAudioTitle: 'Original audio, or MP3 up to 320',
     featureAudioDesc:
-      'Save crystal-clear MP3s or original lossless audio, tagged with verified cover artwork and full ID3 metadata.',
+      'Keep the source audio exactly as it was uploaded, or convert it to MP3. Either way it arrives tagged, with its cover.',
     featureLyricsTitle: 'Embedded Synced Lyrics',
     featureLyricsDesc:
       'Time-synced lyrics embedded directly into your files, ready for any offline media player or karaoke.',
@@ -207,10 +207,10 @@ const en = {
     original: 'Original',
     hints: {
       '128': 'Smallest files — fine for podcasts, or a phone that is out of room.',
-      '192': 'The default. Good quality at roughly half the size of 320.',
+      '192': 'Good quality at roughly half the size of 320.',
       '320': 'The best mp3 can do, and it plays everywhere.',
       original:
-        "No re-encode — the upload's own m4a or opus. Best sound, largest files, and some older devices won't play them.",
+        "The default. The upload's own audio, untouched: the best sound there is, and the fastest download.",
     },
   },
 
@@ -254,7 +254,7 @@ const en = {
     library: 'Library',
     playlists: 'Playlists',
     settings: 'Settings',
-    openFolder: 'Open Folder',
+    openFolder: 'Open folder',
     activeDownloads: (n: number) => `${n} active`,
     completed: 'Completed',
     failed: 'Failed',
@@ -264,11 +264,12 @@ const en = {
     noCompletedDownloads: 'No completed downloads yet',
     emptyDownloadsHint:
       'Search for a track, album, or artist to start building your offline music library.',
-    settingsDescription: 'Fine-tune audio, file organization, language, and app updates.',
-    audioDefaults: 'Audio defaults',
-    audioDefaultsHint: 'These options apply to every new download.',
-    languageHint: 'Choose the language and reading direction used throughout Unstream.',
-    downloadsFolderHint: 'Finished albums and tracks are organized inside this folder.',
+    audioDefaults: 'Downloads and playback',
+    appearance: 'Appearance',
+    searchLanding: 'What do you want to hear?',
+    searchLandingHint: 'Search from the bar above, or paste a link from any of these:',
+    youtubeRefused: 'YouTube is refusing this connection',
+    youtubeRefusedHint: 'Some songs will not be found. See how to fix it',
     about: 'About Unstream',
     appName: 'Unstream Desktop',
     newVersion: 'New version available:',
@@ -278,7 +279,7 @@ const en = {
     totalDownloads: 'Total',
     clearCompleted: 'Clear completed',
     revealInFolder: 'Reveal in folder',
-    commandPaletteHint: 'Search or paste link…',
+    commandPaletteHint: 'Search or paste a link',
     supportedSources: 'Supported services',
     offlineLibrary: 'Offline Music Library',
     keyboardShortcut: 'Shortcut',
@@ -292,7 +293,7 @@ const en = {
   },
 
   palette: {
-    placeholder: 'Type a command, search, or paste a link…',
+    placeholder: 'Song, artist, album, or a link',
     searchFor: (q: string) => `Search for "${q}"`,
     openLink: 'Open this link',
     recent: 'Recent',
@@ -377,6 +378,7 @@ const en = {
       proxy: 'Proxy not answering',
       tls: 'Secure connection failed',
       refused_by_service: 'Refused this address',
+      bot_check: 'Refusing to play songs',
       network: 'Unreachable',
     },
     cookiesRow: 'Browser cookies',
@@ -394,6 +396,8 @@ const en = {
         "Some services refuse your VPN server's address. Try another server or location in your VPN app.",
       generic:
         'Some services could not be reached. Check that your VPN is connected, then test again.',
+      youtubeRefused:
+        "YouTube answers but won't play songs to this address, so anything SoundCloud doesn't have will fail. Switch your VPN to another location and test again, or set Browser cookies below.",
       youtubeSignIn:
         'YouTube often asks VPN addresses to sign in. Set Browser cookies below to a browser where you are signed in.',
     },
@@ -401,12 +405,13 @@ const en = {
 
   /** Why a track failed, by `error_kind` from the backend. */
   failure: {
-    bot_check: 'YouTube wants a sign-in for this one — set Browser cookies in Settings.',
+    bot_check:
+      'YouTube is refusing this connection, and this song was nowhere else. Switch your VPN to another location, or set Browser cookies in Settings.',
     network: "Couldn't reach the music services — check your VPN or proxy in Settings.",
     tls: "A secure connection couldn't be verified — check your VPN or proxy in Settings.",
     cookies: "Your browser's cookies couldn't be read — pick another browser in Settings.",
     encoding: "The audio couldn't be converted.",
-    not_found: 'No matching audio was found for this track.',
+    not_found: 'No full-length recording of this song was found.',
     other: 'This track failed to download.',
     fix: 'Fix in Settings',
   },
@@ -434,6 +439,7 @@ const en = {
     searchLibrary: 'Search your library…',
     refresh: 'Rescan the folder',
     empty: 'No music yet',
+    noMatches: 'Nothing in your library matches',
     emptyHint: 'Finished downloads land here — press play on anything.',
     trackCount: (n: number) => `${n} songs`,
     unknownArtist: 'Unknown artist',
@@ -532,15 +538,14 @@ const en = {
     titleLine1: 'Download music,',
     titleLine2: 'albums and playlists',
     blurb:
-      'Paste a Spotify, YouTube, SoundCloud, Deezer or Apple Music link — or search every catalog at once. Get tagged MP3 files with cover art at the quality you pick. No account, no sign-up.',
+      'Paste a link from Spotify, YouTube, SoundCloud, Deezer or Apple Music, or search them all at once. You get real files, tagged, with the cover art. No account.',
     shortcutBefore: 'Press',
     shortcutAfter: 'to search, or paste a link anywhere on the page.',
     appEmpty: 'Paste a link or search — files land in Music/Unstream',
   },
 
   form: {
-    placeholder:
-      'Search for a track, album or artist — or paste a Spotify / Deezer / YouTube / SoundCloud link',
+    placeholder: 'Song, artist, album, or a link',
     opening: 'Opening…',
     searching: 'Searching…',
     open: 'Open',
@@ -583,6 +588,9 @@ const en = {
     filter: 'Filter results',
     all: 'All',
     showAll: (n: number) => `Show all ${n}`,
+    top: 'Top result',
+    play: (title: string) => `Play ${title}`,
+    stillLooking: 'Still searching…',
     searchingDeeper: 'Searching deeper…',
     emptyBefore: 'Nothing found for',
     emptyAfter: '',
@@ -590,24 +598,28 @@ const en = {
     /** Per kind, because English pluralises and other languages may not. */
     kinds: {
       track: {
+        one: 'Track',
         label: 'Tracks',
         more: 'More tracks',
         exhausted: (n: number) =>
           `That's everything — ${n} ${n === 1 ? 'track' : 'tracks'} across every source.`,
       },
       artist: {
+        one: 'Artist',
         label: 'Artists',
         more: 'More artists',
         exhausted: (n: number) =>
           `That's everything — ${n} ${n === 1 ? 'artist' : 'artists'} across every source.`,
       },
       album: {
+        one: 'Album',
         label: 'Albums',
         more: 'More albums',
         exhausted: (n: number) =>
           `That's everything — ${n} ${n === 1 ? 'album' : 'albums'} across every source.`,
       },
       playlist: {
+        one: 'Playlist',
         label: 'Playlists',
         more: 'More playlists',
         exhausted: (n: number) =>
@@ -835,9 +847,12 @@ const en = {
     studioOff: 'Studio Mode off',
     studioActive: 'Studio Mode · Click to exit',
     konamiUnlocked: 'Crate-Digger secret unlocked',
-    vinylHint: 'Click to spin · Double-click to swap the record',
+    vinylHint: 'Click to play, drag to scratch, double-click for side B',
+    vinylNext: 'Next record',
+    cassetteHint: 'Click to stop the tape',
+    cassetteOn: 'Rewound to the cassette years',
     vinylSearch: (title: string) => `Search “${title}”`,
-    bpmHint: 'Tap to the beat to measure BPM',
+    bpm: (n: number) => `${n} BPM`,
     heroBadge: '5 sources · 320 kbps · synced lyrics',
     showcaseTabs: {
       discover: 'Discover',

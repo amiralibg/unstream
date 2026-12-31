@@ -133,6 +133,8 @@ export interface BackendDesktopConfig {
   proxy: ProxySetting
   /** What the OS proxy settings name right now — what "system" resolves to. */
   system_proxy: string | null
+  /** YouTube is currently refusing to play anything to this address. */
+  youtube_refused?: boolean
   cookies_status?: CookieStatus | null
 }
 
@@ -236,7 +238,15 @@ export async function detectProxies(): Promise<DetectedProxies> {
 export type ServiceId = 'deezer' | 'itunes' | 'soundcloud' | 'youtube'
 
 export type ServiceFailure =
-  'dns' | 'timeout' | 'refused' | 'blocked' | 'proxy' | 'tls' | 'refused_by_service' | 'network'
+  | 'dns'
+  | 'timeout'
+  | 'refused'
+  | 'blocked'
+  | 'proxy'
+  | 'tls'
+  | 'refused_by_service'
+  | 'bot_check'
+  | 'network'
 
 export interface ServiceCheck {
   id: ServiceId

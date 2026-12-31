@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { motion, useReducedMotion } from 'motion/react'
 import {
   ArrowDownToLine,
@@ -9,17 +10,17 @@ import {
   ListMusic,
   LoaderCircle,
   Orbit,
-  FolderCog,
   Search,
   Settings,
+  TriangleAlert,
 } from 'lucide-react'
 import clsx from 'clsx'
 import {
+  getBackendDesktopConfig,
   getDesktopInfo,
   getDownloadsDir,
   isMacOS,
   openFolder,
-  pickDownloadsDir,
   type DesktopInfo,
 } from '../lib/desktop'
 import { useDownloads } from '../lib/downloads'
@@ -29,7 +30,16 @@ import { usePlaylists } from '../lib/playlists'
 import type { RecentSearch } from '../lib/recent'
 import { PlaylistCover } from './Artwork'
 
-export type DesktopTab = 'discover' | 'search' | 'downloads' | 'library' | 'playlists' | 'settings'
+/** In the order the sidebar lists them, which is what ⌘1 to ⌘6 count. */
+export const DESKTOP_TABS = [
+  'discover',
+  'search',
+  'downloads',
+  'library',
+  'playlists',
+  'settings',
+] as const
+export type DesktopTab = (typeof DESKTOP_TABS)[number]
 
 interface DesktopSidebarProps {
   activeTab: DesktopTab
@@ -39,6 +49,8 @@ interface DesktopSidebarProps {
   onOpenPlaylist?: (id: string) => void
   recent?: RecentSearch[]
   onPickRecent?: (query: string) => void
+  /** Opens the connection settings with their test running. */
+  onFixConnection: () => void
 }
 
 export function DesktopSidebar({
@@ -48,12 +60,22 @@ export function DesktopSidebar({
   onOpenPlaylist,
   recent = [],
   onPickRecent,
+  onFixConnection,
 }: DesktopSidebarProps) {
   const m = useMessages()
   const reduced = useReducedMotion()
   const startAlign = useStartAlign()
   const { data: playlists } = usePlaylists()
   const { activeCount, entries } = useDownloads()
+  const { data: config } = useQuery({
+    queryKey: ['desktop-config'],
+    queryFn: getBackendDesktopConfig,
+    // Learned a few seconds after launch, and again whenever the VPN moves.
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+    staleTime: 5_000,
+  })
+  const youtubeRefused = config?.youtube_refused === true
   const [downloadsDir, setDownloadsDir] = useState<string>('')
   const [info, setInfo] = useState<DesktopInfo | null>(null)
   const isMac = isMacOS()
@@ -68,12 +90,6 @@ export function DesktopSidebar({
     if (downloadsDir) openFolder(downloadsDir)
   }
 
-  const handlePickFolder = async (e: React.MouseEvent) => {
-    e.stopPropagation()
-    const picked = await pickDownloadsDir()
-    if (picked) setDownloadsDir(picked)
-  }
-
   const displayPath = downloadsDir
     ? downloadsDir.replace(/^\/Users\/[^/]+/, '~').replace(/^[A-Z]:\\Users\\[^\\]+/, '~')
     : '~/Music/Unstream'
@@ -83,37 +99,37 @@ export function DesktopSidebar({
       id: 'discover',
       label: m.desktopNav.discover,
       icon: Orbit,
-      shortcut: isMac ? '⌘6' : 'Alt+6',
+      shortcut: isMac ? '⌘1' : 'Alt+1',
     },
     {
       id: 'search',
       label: m.desktopNav.search,
       icon: Search,
-      shortcut: isMac ? '⌘1' : 'Alt+1',
+      shortcut: isMac ? '⌘2' : 'Alt+2',
     },
     {
       id: 'downloads',
       label: m.desktopNav.downloads,
       icon: ArrowDownToLine,
-      shortcut: isMac ? '⌘2' : 'Alt+2',
+      shortcut: isMac ? '⌘3' : 'Alt+3',
     },
     {
       id: 'library',
       label: m.desktopNav.library,
       icon: Library,
-      shortcut: isMac ? '⌘3' : 'Alt+3',
+      shortcut: isMac ? '⌘4' : 'Alt+4',
     },
     {
       id: 'playlists',
       label: m.desktopNav.playlists,
       icon: ListMusic,
-      shortcut: isMac ? '⌘4' : 'Alt+4',
+      shortcut: isMac ? '⌘5' : 'Alt+5',
     },
     {
       id: 'settings',
       label: m.desktopNav.settings,
       icon: Settings,
-      shortcut: isMac ? '⌘5' : 'Alt+5',
+      shortcut: isMac ? '⌘6' : 'Alt+6',
     },
   ] as const
 
@@ -160,10 +176,8 @@ export function DesktopSidebar({
               }
               title={`${label} (${shortcut})`}
               className={clsx(
-                'group relative flex h-11 w-full items-center justify-center gap-3 rounded-xl text-[13px] font-medium transition-colors min-[56.25rem]:h-10 min-[56.25rem]:px-3',
-                active
-                  ? 'font-semibold text-ink-100'
-                  : 'text-ink-300 hover:bg-fg/[0.045] hover:text-ink-100',
+                'group relative flex h-11 w-full items-center justify-center gap-3 rounded-btn text-mini font-medium transition-colors min-[56.25rem]:h-10 min-[56.25rem]:px-3',
+                active ? 'text-ink-100' : 'text-ink-300 hover:bg-fg/[0.045] hover:text-ink-100',
               )}
             >
               {active && (
@@ -171,7 +185,7 @@ export function DesktopSidebar({
                   layoutId="sidebar-active-pill"
                   transition={reduced ? { duration: 0.12 } : SPRING_SNAPPY}
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 rounded-xl border border-fg/[0.09] bg-gradient-to-b from-fg/[0.11] to-fg/[0.05] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]"
+                  className="pointer-events-none absolute inset-0 rounded-btn bg-fg/[0.09]"
                 />
               )}
               <Icon
@@ -181,7 +195,7 @@ export function DesktopSidebar({
                     ? 'text-[color:var(--signal,var(--color-lime-flash))]'
                     : 'group-hover:text-ink-100',
                 )}
-                strokeWidth={active ? 2.3 : 2}
+                strokeWidth={2}
               />
               <span className="relative z-10 hidden min-w-0 flex-1 truncate text-start min-[56.25rem]:block">
                 {label}
@@ -189,7 +203,7 @@ export function DesktopSidebar({
 
               {/* Downloads live counter */}
               {id === 'downloads' && activeCount > 0 ? (
-                <span className="flex items-center gap-1 rounded-full bg-lime-flash px-1.5 py-0.5 text-[10px] font-bold text-lime-ink max-[56.25rem]:absolute max-[56.25rem]:end-0 max-[56.25rem]:top-0">
+                <span className="flex items-center gap-1 rounded-full bg-lime-flash px-1.5 py-0.5 text-micro font-bold text-lime-ink max-[56.25rem]:absolute max-[56.25rem]:end-0 max-[56.25rem]:top-0">
                   <LoaderCircle className="hidden size-2.5 animate-spin min-[56.25rem]:block" />
                   <span className="tabular-nums">{m.app.num(activeCount)}</span>
                 </span>
@@ -198,7 +212,7 @@ export function DesktopSidebar({
                   {m.app.num(entries.length)}
                 </span>
               ) : (
-                <kbd className="hidden text-[10px] font-mono text-ink-400 min-[56.25rem]:group-hover:inline-block">
+                <kbd className="hidden text-micro font-mono text-ink-400 min-[56.25rem]:group-hover:inline-block">
                   {shortcut}
                 </kbd>
               )}
@@ -211,7 +225,7 @@ export function DesktopSidebar({
       <div className="hidden min-h-12 flex-1 overflow-y-auto px-2 pb-2 space-y-3 sm:block min-[56.25rem]:px-3">
         {playlists && playlists.length > 0 && (
           <div>
-            <p className="hidden px-3 pb-1.5 pt-1 text-[11px] font-semibold text-ink-400 min-[56.25rem]:block">
+            <p className="hidden px-3 pb-1.5 pt-1 text-micro font-semibold text-ink-400 min-[56.25rem]:block">
               {m.desktopNav.playlists}
             </p>
             {playlists.map((playlist) => {
@@ -233,7 +247,7 @@ export function DesktopSidebar({
                   <PlaylistCover
                     covers={playlist.covers}
                     className="size-6"
-                    rounded="rounded-md"
+                    rounded="rounded-ctl"
                     iconClassName="size-3"
                   />
                   <span
@@ -254,7 +268,7 @@ export function DesktopSidebar({
 
         {sidebarRecents.length > 0 && onPickRecent && (
           <div className="hidden pt-3 min-[56.25rem]:block">
-            <p className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-semibold text-ink-400">
+            <p className="mb-1.5 flex items-center gap-1.5 px-2 text-micro font-semibold text-ink-400">
               <Clock className="size-3 shrink-0" />
               <span>{m.recent.heading}</span>
             </p>
@@ -281,25 +295,30 @@ export function DesktopSidebar({
         )}
       </div>
 
-      <div className="hidden shrink-0 items-center gap-1 p-2 sm:flex sm:flex-col min-[56.25rem]:flex-row min-[56.25rem]:p-3">
+      <div className="hidden shrink-0 flex-col gap-1 p-2 sm:flex min-[56.25rem]:p-3">
+        {youtubeRefused && (
+          <button
+            type="button"
+            onClick={onFixConnection}
+            title={`${m.desktopNav.youtubeRefused}. ${m.desktopNav.youtubeRefusedHint}`}
+            className="flex items-start gap-2.5 rounded-btn p-2.5 text-start text-micro leading-relaxed text-ink-300 transition-colors hover:bg-fg/[0.06] hover:text-ink-100 max-[56.25rem]:justify-center"
+          >
+            <TriangleAlert className="mt-px size-4 shrink-0 text-danger" />
+            <span className="hidden min-[56.25rem]:block">
+              <span className="block font-medium text-ink-100">{m.desktopNav.youtubeRefused}</span>
+              {m.desktopNav.youtubeRefusedHint}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={handleOpenFolder}
           title={displayPath}
           aria-label={m.settings.openInFinder}
-          className="flex h-9 items-center justify-center gap-2 rounded-full border border-fg/[0.07] bg-fg/[0.035] px-3 text-xs text-ink-300 transition hover:border-fg/[0.12] hover:bg-fg/[0.07] hover:text-ink-100 min-[56.25rem]:flex-1 min-[56.25rem]:justify-start"
+          className="flex h-10 items-center justify-center gap-3 rounded-btn text-mini text-ink-300 transition-colors hover:bg-fg/[0.045] hover:text-ink-100 min-[56.25rem]:justify-start min-[56.25rem]:px-3"
         >
-          <FolderOpen className="size-3.5 shrink-0" />
+          <FolderOpen className="size-[18px] shrink-0" />
           <span className="hidden truncate min-[56.25rem]:block">{m.desktopNav.openFolder}</span>
-        </button>
-        <button
-          type="button"
-          onClick={handlePickFolder}
-          title={m.settings.changeFolder}
-          aria-label={m.settings.changeFolder}
-          className="grid size-9 place-items-center rounded-full border border-fg/[0.07] bg-fg/[0.035] text-ink-400 transition hover:border-fg/[0.12] hover:bg-fg/[0.07] hover:text-ink-100"
-        >
-          <FolderCog className="size-3.5" />
         </button>
       </div>
     </aside>

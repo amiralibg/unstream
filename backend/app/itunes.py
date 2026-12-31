@@ -92,6 +92,8 @@ def search(query: str, page: int = 0) -> list[SearchResult]:
                 cover_url=_artwork(item),
                 url=item["trackViewUrl"],
                 source="itunes",
+                duration_ms=int(item.get("trackTimeMillis") or 0),
+                album=item.get("collectionName", ""),
             )
         )
     for item in albums[offset:]:

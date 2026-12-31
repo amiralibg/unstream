@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Search } from 'lucide-react'
+import { LoaderCircle, Search, X } from 'lucide-react'
 import clsx from 'clsx'
 import {
   isDesktop,
@@ -14,12 +14,16 @@ import { useMessages } from '../lib/i18n'
 
 interface DesktopTitleBarProps {
   onOpenPalette?: () => void
+  /** What is being searched for, shown where it was typed. */
+  query?: string
+  busy?: boolean
+  onCancel?: () => void
 }
 
 /** Clean, minimal native macOS / Windows / Linux draggable titlebar.
  *  Uses explicit LTR direction so macOS traffic lights on the physical left
  *  are never clipped by RTL document direction flips. */
-export function DesktopTitleBar({ onOpenPalette }: DesktopTitleBarProps) {
+export function DesktopTitleBar({ onOpenPalette, query, busy, onCancel }: DesktopTitleBarProps) {
   const m = useMessages()
   const [isMaximized, setIsMaximized] = useState(false)
 
@@ -103,23 +107,41 @@ export function DesktopTitleBar({ onOpenPalette }: DesktopTitleBarProps) {
         className="flex min-w-0 flex-1 items-center justify-center px-2 h-full cursor-default sm:px-4"
       >
         {onOpenPalette && (
-          <button
-            type="button"
+          <div
             data-no-drag
-            onClick={onOpenPalette}
-            className="group flex h-8 w-full max-w-md items-center justify-between gap-2 rounded-full border border-fg/[0.09] bg-fg/[0.055] px-3.5 text-xs text-ink-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] transition-colors hover:border-fg/[0.15] hover:bg-fg/[0.09] hover:text-ink-100"
-            title={m.desktopNav.commandPaletteHint}
+            className="flex h-8 w-full max-w-md items-center rounded-full bg-fg/[0.07] text-ink-300 transition-colors hover:bg-fg/[0.1]"
           >
-            <span className="flex items-center gap-2 min-w-0 truncate">
-              <Search className="size-3.5 text-ink-400 transition group-hover:text-ink-100 shrink-0" />
-              <span className="truncate" dir="auto">
-                {m.desktopNav.commandPaletteHint}
+            <button
+              type="button"
+              onClick={onOpenPalette}
+              className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-full ps-3.5 pe-2 text-mini"
+            >
+              {busy ? (
+                <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
+              ) : (
+                <Search className="size-3.5 shrink-0 text-ink-400" />
+              )}
+              <span className={clsx('min-w-0 truncate', query && 'text-ink-100')} dir="auto">
+                {query || m.desktopNav.commandPaletteHint}
               </span>
-            </span>
-            <kbd className="hidden shrink-0 rounded-md border border-fg/[0.09] bg-fg/[0.04] px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink-400 sm:block">
-              {isMac ? '⌘K' : 'Ctrl+K'}
-            </kbd>
-          </button>
+              {!busy && (
+                <kbd className="ms-auto hidden shrink-0 font-sans text-micro text-ink-400 sm:block">
+                  {isMac ? '⌘K' : 'Ctrl K'}
+                </kbd>
+              )}
+            </button>
+            {busy && (
+              <button
+                type="button"
+                onClick={onCancel}
+                aria-label={m.form.cancelSearch}
+                title={m.form.cancelSearch}
+                className="me-1 grid size-6 shrink-0 place-items-center rounded-full hover:bg-fg/[0.1] hover:text-ink-100"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
         )}
       </div>
 

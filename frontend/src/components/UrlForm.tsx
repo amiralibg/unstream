@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { ClipboardPaste, Link2, LoaderCircle, Search, X } from 'lucide-react'
+import { ClipboardPaste, Link2, Search, X } from 'lucide-react'
 import clsx from 'clsx'
 import { isCatalogUrl } from '../lib/api'
 import { useDirectional, useLocale, useMessages } from '../lib/i18n'
 import { SPRING_SNAPPY } from '../lib/motion'
+import './record.css'
 
 interface Props {
   loading: boolean
@@ -88,27 +89,17 @@ export function UrlForm({
   return (
     <form
       className={clsx(
-        'group/form relative flex items-center gap-2 rounded-full border border-fg/[0.1] bg-ink-900/95 p-2 ps-4',
-        'shadow-[0_10px_30px_color-mix(in_oklab,var(--color-shade)_24%,transparent),inset_0_1px_0_rgba(255,255,255,0.06)]',
-        'transition duration-200 focus-within:border-fg/[0.24]',
-        'focus-within:shadow-[0_12px_34px_color-mix(in_oklab,var(--color-shade)_30%,transparent),0_0_0_3px_color-mix(in_oklab,var(--color-fg)_5%,transparent)]',
+        'relative flex items-center gap-2 rounded-full bg-ink-900 p-2 ps-5 ring-1 ring-fg/[0.12]',
+        'shadow-[0_8px_24px_color-mix(in_oklab,var(--color-shade)_14%,transparent)]',
+        'transition-shadow duration-200 focus-within:ring-2 focus-within:ring-fg/[0.35]',
         className,
       )}
       onSubmit={(e) => {
         e.preventDefault()
         if (input.trim() && !loading) onSubmit(input.trim())
+        else inputEl.current?.focus()
       }}
     >
-      {/* Subtle focus hairline on top edge */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-12 -top-px h-px opacity-0 transition-opacity duration-300 group-focus-within/form:opacity-60"
-        style={{
-          background:
-            'linear-gradient(90deg, transparent, color-mix(in srgb, var(--signal, var(--color-lime-flash)) 45%, transparent), transparent)',
-        }}
-      />
-
       {pulsing && (
         <span
           aria-hidden
@@ -118,7 +109,18 @@ export function UrlForm({
 
       {/* Leading icon or live detected platform badge */}
       <AnimatePresence mode="wait" initial={false}>
-        {source ? (
+        {loading ? (
+          <motion.span
+            key="record"
+            initial={reduced ? false : { opacity: 0, scale: 0.6 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.6 }}
+            transition={SPRING_SNAPPY}
+            className="-ms-0.5 shrink-0"
+          >
+            <span className="record-mini" />
+          </motion.span>
+        ) : source ? (
           <motion.span
             key={source.name}
             initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.85, x: -4 }}
@@ -126,15 +128,9 @@ export function UrlForm({
             exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
             transition={SPRING_SNAPPY}
             dir="ltr"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-fg/[0.12] bg-fg/[0.06] px-2.5 py-1 text-[11px] font-semibold text-ink-100"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-fg/[0.07] px-2.5 py-1 text-micro font-semibold text-ink-100"
           >
-            <span
-              className="size-1.5 rounded-full"
-              style={{
-                background: source.color,
-                boxShadow: `0 0 8px ${source.color}`,
-              }}
-            />
+            <span className="size-1.5 rounded-full" style={{ background: source.color }} />
             {source.name}
           </motion.span>
         ) : (
@@ -172,7 +168,7 @@ export function UrlForm({
         placeholder={m.form.placeholder}
         spellCheck={false}
         className={clsx(
-          'min-w-0 flex-1 bg-transparent text-body text-ink-100 placeholder:text-ink-500 focus:outline-none',
+          'min-w-0 flex-1 bg-transparent text-body text-ink-100 placeholder:text-ink-400 focus:outline-none',
           dir === 'rtl' ? 'text-right placeholder-shown:[direction:rtl]' : 'text-left',
         )}
       />
@@ -198,19 +194,15 @@ export function UrlForm({
           onClick={() => void handlePasteClick()}
           title={m.form.paste}
           aria-label={m.form.paste}
-          className="tap-target grid size-8 shrink-0 place-items-center rounded-full border border-fg/[0.08] bg-fg/[0.04] text-ink-400 transition hover:border-fg/[0.18] hover:bg-fg/[0.08] hover:text-ink-100 active:scale-90"
+          className="tap-target grid size-8 shrink-0 place-items-center rounded-full text-ink-400 transition hover:bg-fg/[0.08] hover:text-ink-100 active:scale-90"
         >
           <ClipboardPaste className="size-3.5" />
         </button>
       )}
 
       {loading ? (
-        <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-fg/[0.1] bg-fg/[0.06] py-1.5 pe-1.5 ps-3.5 text-mini font-medium text-ink-200">
-          <LoaderCircle
-            className="size-4 animate-spin"
-            style={{ color: 'var(--signal, var(--color-lime-flash))' }}
-          />
-          <span>{isUrl ? m.form.opening : m.form.searching}</span>
+        <div className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-fg/[0.06] pe-1.5 ps-4 text-mini font-medium text-ink-200">
+          <span role="status">{isUrl ? m.form.opening : m.form.searching}</span>
           <button
             type="button"
             onClick={onCancel}
@@ -224,15 +216,13 @@ export function UrlForm({
       ) : (
         <button
           type="submit"
-          disabled={!input.trim()}
           className={clsx(
-            'group flex shrink-0 items-center gap-1.5 rounded-full px-4.5 py-2.5 text-mini font-semibold',
+            'group flex h-10 shrink-0 items-center gap-1.5 rounded-full px-5 text-mini font-semibold max-sm:w-10 max-sm:px-0 justify-center',
             'bg-lime-flash text-lime-ink transition duration-200 active:scale-[0.97]',
-            'hover:bg-lime-soft shadow-sm',
-            'disabled:cursor-not-allowed disabled:opacity-35',
+            'hover:bg-lime-soft',
           )}
         >
-          {isUrl ? m.form.open : m.form.search}
+          <span className="max-sm:sr-only">{isUrl ? m.form.open : m.form.search}</span>
           <Forward className={clsx('size-4 transition-transform duration-200', forwardNudge)} />
         </button>
       )}

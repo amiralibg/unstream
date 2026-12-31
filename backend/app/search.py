@@ -27,7 +27,7 @@ _FRESH_SECONDS = 3600
 _KEEP_SECONDS = 14 * 86400
 
 # Bumped when the shape or the ranking of a stored page changes.
-_SPACE = "search-2"
+_SPACE = "search-6"
 
 _pool = ThreadPoolExecutor(max_workers=24, thread_name_prefix="search")
 
@@ -54,7 +54,7 @@ def dedup_key(result: SearchResult) -> str:
 
 # Catalog APIs carry cleaner metadata than raw user uploads, so an otherwise
 # equal match from Deezer outranks the same song ripped to YouTube.
-_SOURCE_WEIGHT = {"deezer": 1.0, "itunes": 0.97, "soundcloud": 0.88, "youtube": 0.86}
+_SOURCE_WEIGHT = {"deezer": 1.0, "itunes": 0.97, "soundcloud": 0.82, "youtube": 0.8}
 
 
 def relevance(result: SearchResult, query: str) -> float:
@@ -79,12 +79,24 @@ def relevance(result: SearchResult, query: str) -> float:
     if asked and set(asked) <= set(both.split()):
         score = max(score, 0.9 if name and name in q else 0.8)
 
+    # The query is exactly who it is by: a song of theirs, whatever it's called.
+    if by == q and result.kind in ("track", "album"):
+        score = max(score, 0.95)
+
+    # Folding makes "ابی" the singer and "آبی" the colour the same word, which
+    # is right for finding them and wrong for deciding between them.
+    if query.strip().casefold() not in f"{result.name} {result.subtitle}".casefold():
+        score *= 0.93
+
     # Nobody typing a song's name wants the nightcore edit unless they say so.
-    if result.kind == "track" and matching.variants(result.name) - set(asked):
+    if result.kind in ("track", "album") and matching.variants(result.name) - set(asked):
         score *= 0.75
     # Anyone can name a playlist after the song being searched for.
     if result.kind == "playlist":
         score *= 0.8
+    # Every search matches a dozen empty profiles that took the name.
+    if result.kind == "artist":
+        score *= 0.45 + 0.55 * min(1.0, result.popularity / 0.35)
     return score * _SOURCE_WEIGHT.get(result.source, 0.85) + 0.3 * result.popularity
 
 

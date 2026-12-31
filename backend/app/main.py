@@ -789,6 +789,7 @@ def _desktop_config() -> dict:
         "cookies_from_browser": ytdlp.cookies_from_browser() or None,
         "proxy": net.setting(),
         "system_proxy": net.detect_system(),
+        "youtube_refused": ytdlp.youtube_blocked(),
     }
 
 

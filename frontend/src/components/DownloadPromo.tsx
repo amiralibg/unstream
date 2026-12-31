@@ -20,16 +20,16 @@ export function DownloadPromo() {
     >
       <TiltSpotlightCard
         maxTilt={1.5}
-        className="overflow-hidden rounded-[24px] border border-fg/[0.09] bg-ink-900/95 p-5 shadow-[0_12px_36px_color-mix(in_oklab,var(--color-shade)_24%,transparent),inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-6"
+        className="overflow-hidden rounded-panel border border-fg/[0.09] bg-ink-900/95 p-5 shadow-[0_12px_36px_color-mix(in_oklab,var(--color-shade)_24%,transparent),inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-6"
       >
         <div className="relative z-10 flex flex-wrap items-center gap-x-4 gap-y-4">
-          <BrandEmblem className="size-11 rounded-[14px]" />
+          <BrandEmblem className="size-11 rounded-btn" />
           <div className="min-w-0 flex-1 basis-48">
             <div className="flex items-center gap-2">
               <h2 className="font-display text-lg font-bold tracking-tight text-ink-100">
                 {m.download.title}
               </h2>
-              <span className="inline-flex items-center gap-1 rounded-full border border-fg/[0.1] bg-fg/[0.05] px-2 py-0.5 text-[10px] font-semibold text-ink-300">
+              <span className="inline-flex items-center gap-1 rounded-full border border-fg/[0.1] bg-fg/[0.05] px-2 py-0.5 text-micro font-semibold text-ink-300">
                 <span
                   className="size-1.5 rounded-full"
                   style={{ background: 'var(--signal, var(--color-lime-flash))' }}
@@ -63,10 +63,10 @@ export function DownloadPromo() {
               />
             </span>
             <div className="min-w-0">
-              <p className="truncate text-[11px] font-semibold text-ink-100 leading-tight">
+              <p className="truncate text-micro font-semibold text-ink-100 leading-tight">
                 Gole Yakh (گل یخ)
               </p>
-              <p className="truncate text-[10px] text-ink-400 leading-tight">
+              <p className="truncate text-micro text-ink-400 leading-tight">
                 Kourosh Yaghmaei · 320 kbps
               </p>
             </div>
@@ -74,7 +74,7 @@ export function DownloadPromo() {
 
           {/* Center progress hairline with lime --signal */}
           <div className="hidden flex-1 max-w-[200px] items-center gap-2 sm:flex">
-            <span className="font-mono text-[10px] text-ink-500 tabular-nums">1:42</span>
+            <span className="font-mono text-micro text-ink-500 tabular-nums">1:42</span>
             <div className="relative h-1 flex-1 overflow-hidden rounded-full bg-fg/[0.1]">
               <div
                 className="h-full w-[58%] rounded-full"
@@ -85,7 +85,7 @@ export function DownloadPromo() {
                 }}
               />
             </div>
-            <span className="font-mono text-[10px] text-ink-500 tabular-nums">3:42</span>
+            <span className="font-mono text-micro text-ink-500 tabular-nums">3:42</span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">

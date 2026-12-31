@@ -60,6 +60,9 @@ class SearchResult:
     cover_url: str | None
     url: str
     source: str = "deezer"  # deezer | itunes | youtube | soundcloud
+    # Enough to play a track straight from its row, without opening it first.
+    duration_ms: int = 0
+    album: str = ""
     # 0 to 1, how well known the source says this is. Zero means it didn't say.
     popularity: float = 0.0
     # How well it answers the search it came from; filled in by search.py.

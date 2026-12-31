@@ -1,21 +1,9 @@
 import { useEffect, useState } from 'react'
-import {
-  FolderOpen,
-  Globe2,
-  HardDrive,
-  RefreshCw,
-  RotateCcw,
-  SlidersHorizontal,
-  Sparkles,
-  Users,
-} from 'lucide-react'
+import { RefreshCw, RotateCcw, Users } from 'lucide-react'
 import clsx from 'clsx'
-import {
-  ConnectionCard,
-  CookiesCard,
-  settingsCard,
-  settingsCardHeading,
-} from './DesktopConnectionSettings'
+import { ConnectionCard, CookiesCard } from './DesktopConnectionSettings'
+import { buttonStyle, DesktopPage } from './DesktopPage'
+import { SettingsSection } from './SettingsSection'
 import { LanguagePicker } from './LanguagePicker'
 import { PalettePicker } from './PalettePicker'
 import { ThemePicker } from './ThemePicker'
@@ -38,6 +26,8 @@ import { useMessages } from '../lib/i18n'
 /** Update sizes are tens of megabytes, so MB with one decimal is the unit
  *  that actually moves while a download runs. */
 const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1)
+
+const row = 'min-h-12 justify-between'
 
 function Credit({ href, image, name }: { href: string; image: string; name: string }) {
   return (
@@ -126,230 +116,145 @@ export function DesktopSettingsView({ focusConnection = false }: { focusConnecti
     }
   }
 
-  const card = settingsCard
-  const cardHeading = settingsCardHeading
-
   return (
-    <div className="flex h-full min-w-0 flex-col overflow-hidden bg-ink-950">
-      {/* Settings Header */}
-      <header className="shrink-0 px-6 sm:px-8 pt-6 pb-2">
-        <div className="mx-auto max-w-5xl">
-          <h1 className="font-display text-3xl font-bold tracking-tight text-ink-100">
-            {m.desktopNav.settings}
-          </h1>
-          <p className="mt-1 text-mini text-ink-400">{m.desktopNav.settingsDescription}</p>
-        </div>
-      </header>
-
-      {/* Settings Cards Grid */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 sm:px-8 py-6">
-        <div className="mx-auto grid max-w-5xl grid-cols-1 gap-4 lg:grid-cols-2">
-          {/* Audio Defaults Card */}
-          <section className={card}>
-            <h2 className={cardHeading}>
-              <span className="grid size-7 place-items-center rounded-lg bg-lime-flash/10 text-lime-flash">
-                <SlidersHorizontal className="size-4" />
-              </span>
-              <span>{m.desktopNav.audioDefaults}</span>
-            </h2>
-            <p className="mt-2 text-mini text-ink-400">{m.desktopNav.audioDefaultsHint}</p>
-            <div className="mt-4 space-y-3">
-              <div className="flex min-h-11 items-center justify-between gap-4 rounded-ctl border border-fg/[0.07] bg-well/30 px-3.5">
-                <QualityPicker className="w-full justify-between" />
-              </div>
-              <div className="flex min-h-11 items-center justify-between gap-4 rounded-ctl border border-fg/[0.07] bg-well/30 px-3.5">
-                <LyricsToggle className="w-full justify-between" />
-              </div>
-              <div className="rounded-ctl border border-fg/[0.07] bg-well/30 px-3.5 py-2.5">
-                <AutoplayToggle className="w-full justify-between" />
-                <p className="mt-1.5 text-micro leading-relaxed text-ink-500">
-                  {m.player.autoplay.hint}
-                </p>
-              </div>
+    <DesktopPage title={m.desktopNav.settings}>
+      <div className="divide-y divide-fg/[0.07]">
+        <SettingsSection title={m.desktopNav.audioDefaults}>
+          <QualityPicker className={row} />
+          <LyricsToggle className={row} />
+          <div className="py-2.5">
+            <AutoplayToggle className="justify-between" />
+            <p className="mt-1 max-w-md text-micro leading-relaxed text-ink-400">
+              {m.player.autoplay.hint}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
+            <div className="min-w-0">
+              <p className="text-mini text-ink-200">{m.settings.downloadsFolder}</p>
+              <p dir="ltr" className="mt-0.5 text-start text-micro break-all text-ink-400">
+                {downloadsDir || '…'}
+              </p>
             </div>
-          </section>
-
-          {/* Interface & Language Card */}
-          <section className={card}>
-            <h2 className={cardHeading}>
-              <span className="grid size-7 place-items-center rounded-lg bg-lime-flash/10 text-lime-flash">
-                <Globe2 className="size-4" />
-              </span>
-              <span>{m.language.label}</span>
-            </h2>
-            <p className="mt-2 text-mini text-ink-400">{m.desktopNav.languageHint}</p>
-            <div className="mt-4 space-y-3">
-              <div className="flex min-h-11 items-center rounded-ctl border border-fg/[0.07] bg-well/30 px-3.5">
-                <LanguagePicker className="w-full justify-between" />
-              </div>
-              <div className="flex min-h-11 items-center rounded-ctl border border-fg/[0.07] bg-well/30 px-3.5">
-                <ThemePicker className="w-full justify-between" />
-              </div>
-              <div className="flex min-h-11 items-center rounded-ctl border border-fg/[0.07] bg-well/30 px-3.5">
-                <PalettePicker className="w-full justify-between" />
-              </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => downloadsDir && openFolder(downloadsDir)}
+                className={buttonStyle.quiet}
+              >
+                {m.settings.openInFinder}
+              </button>
+              <button type="button" onClick={handlePickFolder} className={buttonStyle.quiet}>
+                {m.settings.changeFolder}
+              </button>
             </div>
-          </section>
+          </div>
+        </SettingsSection>
 
-          {/* Downloads Directory Card */}
-          <section className={clsx(card, 'lg:col-span-2')}>
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <h2 className={cardHeading}>
-                  <span className="grid size-7 place-items-center rounded-lg bg-lime-flash/10 text-lime-flash">
-                    <FolderOpen className="size-4" />
-                  </span>
-                  <span>{m.settings.downloadsFolder}</span>
-                </h2>
-                <p className="mt-2 text-mini text-ink-400">{m.desktopNav.downloadsFolderHint}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => downloadsDir && openFolder(downloadsDir)}
-                  className="flex h-9 items-center gap-1.5 rounded-full border border-fg/[0.09] bg-fg/[0.045] px-3.5 text-mini font-medium text-ink-200 transition hover:border-fg/[0.16] hover:bg-fg/[0.09] hover:text-ink-100 active:scale-95"
-                >
-                  <FolderOpen className="size-3.5" />
-                  <span>{m.settings.openInFinder}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePickFolder}
-                  className="h-9 rounded-full bg-lime-flash px-4 text-mini font-bold text-lime-ink transition hover:bg-lime-soft active:scale-95"
-                >
-                  {m.settings.changeFolder}
-                </button>
-              </div>
-            </div>
-            <div className="mt-4 flex min-h-11 items-center rounded-ctl border border-fg/[0.07] bg-well/30 px-3.5 font-mono text-mini text-ink-300">
-              <HardDrive className="size-4 text-ink-500 me-2.5 shrink-0" />
-              <span dir="ltr" className="min-w-0 break-all text-start">
-                {downloadsDir || '...'}
-              </span>
-            </div>
-          </section>
+        <SettingsSection title={m.desktopNav.appearance}>
+          <LanguagePicker className={row} />
+          <ThemePicker className={row} />
+          <PalettePicker className={row} />
+        </SettingsSection>
 
-          <ConnectionCard autoCheck={focusConnection} />
+        <ConnectionCard autoCheck={focusConnection} />
 
-          <CookiesCard />
+        <CookiesCard />
 
-          {/* App Info & Software Updates Card */}
-          <section className={clsx(card, 'lg:col-span-2 relative z-10')}>
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className={cardHeading}>
-                  <span className="grid size-7 place-items-center rounded-lg bg-lime-flash/10 text-lime-flash">
-                    <Sparkles className="size-4" />
-                  </span>
-                  <span>{m.desktopNav.about}</span>
-                </h2>
-                <p className="mt-2 text-mini text-ink-400">
-                  {info?.version ? m.settings.appVersion(info.version) : m.desktopNav.appName}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-3">
-                {updateStatus && (
-                  <span
-                    className={clsx(
-                      'text-mini font-medium',
-                      updateAvailable ? 'text-lime-flash' : 'text-ink-400',
-                    )}
-                  >
-                    {updateStatus}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={handleCheckUpdate}
-                  disabled={checkingUpdate}
-                  className="flex h-8.5 items-center gap-1.5 rounded-ctl border border-fg/[0.08] bg-fg/[0.03] px-3 text-mini font-medium text-ink-300 transition hover:border-lime-flash/40 hover:text-lime-flash disabled:opacity-50 active:scale-95"
-                >
-                  <RefreshCw className={clsx('size-3.5', checkingUpdate && 'animate-spin')} />
-                  <span>
-                    {checkingUpdate ? m.settings.checkingUpdates : m.settings.checkUpdates}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {updateReady ? (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-lime-flash/40 bg-lime-flash/10 p-3.5 animate-fade-up">
-                <p className="text-mini font-semibold text-lime-flash">{m.settings.updateReady}</p>
-                <button
-                  type="button"
-                  onClick={handleRelaunch}
-                  disabled={restarting}
-                  className="flex h-8.5 items-center gap-1.5 rounded-ctl bg-lime-flash px-4 text-mini font-bold text-ink-950 transition hover:bg-lime-soft active:scale-95 disabled:opacity-50 shadow-md shadow-lime-flash/20"
-                >
-                  <RotateCcw className={clsx('size-3.5', restarting && 'animate-spin')} />
-                  <span>{m.settings.restartApp}</span>
-                </button>
-              </div>
-            ) : updateAvailable ? (
-              <div className="mt-4 rounded-ctl border border-lime-flash/30 bg-lime-flash/[0.08] p-3.5 animate-fade-up">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-mini text-ink-200">
-                    <span className="font-bold text-lime-flash">{m.desktopNav.newVersion} </span>
-                    <span className="tabular-nums font-semibold">{updateAvailable.version}</span>
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleInstallUpdate}
-                    disabled={installing}
-                    className="flex h-8.5 items-center gap-1.5 rounded-ctl bg-lime-flash px-4 text-mini font-bold text-ink-950 transition hover:bg-lime-soft disabled:opacity-50 shadow-sm"
-                  >
-                    {installing && <RefreshCw className="size-3.5 animate-spin" />}
-                    <span>{installing ? m.settings.installing : m.settings.installUpdate}</span>
-                  </button>
-                </div>
-                {progress && (
-                  <div className="mt-3.5 space-y-2">
-                    <div className="flex items-center justify-between gap-3 text-micro text-ink-300">
-                      <span>{m.settings.downloadingUpdate}</span>
-                      <span dir="ltr" className="tabular-nums font-medium text-lime-flash">
-                        {progress.percent !== null && `${m.app.num(progress.percent)}% · `}
-                        {m.app.num(mb(progress.downloaded))}
-                        {progress.total !== null && ` / ${m.app.num(mb(progress.total))}`} MB
-                      </span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-fg/[0.08]">
-                      {/* No content length means no honest percentage, so the
-                          bar fills and pulses instead of inventing one. */}
-                      <div
-                        className={clsx(
-                          'h-full rounded-full bg-lime-flash transition-[width] duration-200 ease-out',
-                          progress.percent === null && 'animate-pulse',
-                        )}
-                        style={{ width: `${progress.percent ?? 100}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : null}
-          </section>
-
-          {/* Built by credits */}
-          <footer className="flex flex-wrap items-center justify-center gap-x-2 gap-y-2 py-4 text-mini text-ink-500 lg:col-span-2">
-            <span>{m.desktopNav.builtBy}</span>
-            <Credit href="https://x.com/_amiralibgi" image="/amirali.jpg" name="amiralibgi" />
-            <span>{m.desktopNav.and}</span>
-            <Credit href="https://x.com/yazdanctx" image="/yazdan.jpg" name="yazdanctx" />
-            <span aria-hidden="true" className="text-ink-700">
-              ·
-            </span>
-            <a
-              href="https://github.com/amiralibg/unstream/graphs/contributors"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.08] bg-fg/[0.03] px-2.5 py-1 text-micro font-medium text-ink-300 transition hover:border-lime-flash/40 hover:text-lime-flash"
+        <SettingsSection
+          title={m.desktopNav.about}
+          hint={info?.version ? m.settings.appVersion(info.version) : m.desktopNav.appName}
+        >
+          <div className="flex flex-wrap items-center gap-3 py-2">
+            <button
+              type="button"
+              onClick={handleCheckUpdate}
+              disabled={checkingUpdate}
+              className={buttonStyle.quiet}
             >
-              <Users className="size-3.5 text-ink-400" />
-              <span>{m.desktopNav.contributors}</span>
-            </a>
-          </footer>
-        </div>
+              <RefreshCw className={clsx('size-3.5', checkingUpdate && 'animate-spin')} />
+              {checkingUpdate ? m.settings.checkingUpdates : m.settings.checkUpdates}
+            </button>
+            {updateStatus && (
+              <span role="status" className="text-mini text-ink-300">
+                {updateStatus}
+              </span>
+            )}
+          </div>
+          {updateReady ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-lime-flash/40 bg-lime-flash/10 p-3.5 animate-fade-up">
+              <p className="text-mini font-semibold text-lime-flash">{m.settings.updateReady}</p>
+              <button
+                type="button"
+                onClick={handleRelaunch}
+                disabled={restarting}
+                className="flex h-8.5 items-center gap-1.5 rounded-ctl bg-lime-flash px-4 text-mini font-bold text-lime-ink transition hover:bg-lime-soft active:scale-95 disabled:opacity-50 shadow-md shadow-lime-flash/20"
+              >
+                <RotateCcw className={clsx('size-3.5', restarting && 'animate-spin')} />
+                <span>{m.settings.restartApp}</span>
+              </button>
+            </div>
+          ) : updateAvailable ? (
+            <div className="mt-4 rounded-ctl border border-lime-flash/30 bg-lime-flash/[0.08] p-3.5 animate-fade-up">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-mini text-ink-200">
+                  <span className="font-bold text-lime-flash">{m.desktopNav.newVersion} </span>
+                  <span className="tabular-nums font-semibold">{updateAvailable.version}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={handleInstallUpdate}
+                  disabled={installing}
+                  className="flex h-8.5 items-center gap-1.5 rounded-ctl bg-lime-flash px-4 text-mini font-bold text-lime-ink transition hover:bg-lime-soft disabled:opacity-50 shadow-sm"
+                >
+                  {installing && <RefreshCw className="size-3.5 animate-spin" />}
+                  <span>{installing ? m.settings.installing : m.settings.installUpdate}</span>
+                </button>
+              </div>
+              {progress && (
+                <div className="mt-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-3 text-micro text-ink-300">
+                    <span>{m.settings.downloadingUpdate}</span>
+                    <span dir="ltr" className="tabular-nums font-medium text-lime-flash">
+                      {progress.percent !== null && `${m.app.num(progress.percent)}% · `}
+                      {m.app.num(mb(progress.downloaded))}
+                      {progress.total !== null && ` / ${m.app.num(mb(progress.total))}`} MB
+                    </span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-fg/[0.08]">
+                    {/* No content length means no honest percentage, so the
+                          bar fills and pulses instead of inventing one. */}
+                    <div
+                      className={clsx(
+                        'h-full rounded-full bg-lime-flash transition-[width] duration-200 ease-out',
+                        progress.percent === null && 'animate-pulse',
+                      )}
+                      style={{ width: `${progress.percent ?? 100}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </SettingsSection>
+        <footer className="flex flex-wrap items-center gap-2 py-6 text-mini text-ink-400">
+          <span>{m.desktopNav.builtBy}</span>
+          <Credit href="https://x.com/_amiralibgi" image="/amirali.jpg" name="amiralibgi" />
+          <span>{m.desktopNav.and}</span>
+          <Credit href="https://x.com/yazdanctx" image="/yazdan.jpg" name="yazdanctx" />
+          <span aria-hidden="true" className="text-ink-700">
+            ·
+          </span>
+          <a
+            href="https://github.com/amiralibg/unstream/graphs/contributors"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.08] bg-fg/[0.03] px-2.5 py-1 text-micro font-medium text-ink-300 transition hover:border-lime-flash/40 hover:text-lime-flash"
+          >
+            <Users className="size-3.5 text-ink-400" />
+            <span>{m.desktopNav.contributors}</span>
+          </a>
+        </footer>
       </div>
-    </div>
+    </DesktopPage>
   )
 }

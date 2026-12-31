@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, Check, Cookie, LoaderCircle, Network, Radar, TriangleAlert } from 'lucide-react'
+import { Activity, Check, LoaderCircle, Radar, TriangleAlert } from 'lucide-react'
 import clsx from 'clsx'
 import { Dropdown } from './Dropdown'
 import {
@@ -16,15 +16,10 @@ import {
   type ServiceCheck,
 } from '../lib/desktop'
 import { useMessages } from '../lib/i18n'
+import { buttonStyle } from './DesktopPage'
+import { Segmented } from './Segmented'
+import { SettingsSection } from './SettingsSection'
 import type { Messages } from '../lib/locales/en'
-
-export const settingsCard =
-  'rounded-[22px] border border-fg/[0.09] bg-gradient-to-b from-fg/[0.055] to-fg/[0.02] p-5 sm:p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition hover:border-fg/[0.14]'
-export const settingsCardHeading =
-  'flex items-center gap-2.5 text-micro font-bold uppercase tracking-wider text-ink-300'
-
-const quietButton =
-  'flex h-8.5 items-center gap-1.5 rounded-full border border-fg/[0.09] bg-fg/[0.045] px-3.5 text-mini font-medium text-ink-200 transition hover:border-fg/[0.18] hover:bg-fg/[0.09] hover:text-ink-100 disabled:opacity-50 active:scale-95'
 
 const COOKIE_BROWSERS = [
   { value: 'firefox', label: 'Firefox' },
@@ -133,6 +128,7 @@ function tipFor(diagnosis: Diagnosis, m: Messages): string | null {
       : null
   }
   if (failed.some((s) => s.error === 'proxy')) return m.connection.tips.proxyDown
+  if (failed.every((s) => s.error === 'bot_check')) return m.connection.tips.youtubeRefused
   if (failed.every((s) => s.error === 'refused_by_service')) return m.connection.tips.serviceRefused
   if (diagnosis.proxy === 'system' && !diagnosis.system_proxy) return m.connection.tips.noRoute
   return m.connection.tips.generic
@@ -236,52 +232,27 @@ export function ConnectionCard({ autoCheck = false }: { autoCheck?: boolean }) {
     )
 
   return (
-    <section
-      ref={cardRef}
-      className={clsx(settingsCard, 'relative z-30 scroll-mt-6 lg:col-span-2')}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 max-w-lg">
-          <h2 className={settingsCardHeading}>
-            <span className="grid size-7 place-items-center rounded-lg bg-lime-flash/10 text-lime-flash">
-              <Network className="size-4" />
-            </span>
-            <span>{m.connection.title}</span>
-          </h2>
-          <p className="mt-2 text-mini leading-relaxed text-ink-400">{m.connection.hint}</p>
+    <SettingsSection ref={cardRef} title={m.connection.title} hint={m.connection.hint}>
+      <div className="space-y-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <p className="min-w-0 flex-1 basis-56 text-mini text-ink-300">
+            {m.connection.modeHints[mode]}
+          </p>
+          <Segmented
+            label={m.connection.modeLabel}
+            value={mode}
+            onChange={chooseMode}
+            disabled={saving}
+            options={modes.map((item) => ({
+              value: item,
+              content: m.connection.modes[item],
+              title: m.connection.modeHints[item],
+            }))}
+          />
         </div>
-        <div
-          role="radiogroup"
-          aria-label={m.connection.modeLabel}
-          className="flex h-9 shrink-0 items-center rounded-[10px] border border-fg/[0.065] bg-well/20 p-1"
-        >
-          {modes.map((item) => (
-            <button
-              key={item}
-              type="button"
-              role="radio"
-              aria-checked={mode === item}
-              title={m.connection.modeHints[item]}
-              onClick={() => chooseMode(item)}
-              disabled={saving}
-              className={clsx(
-                'flex h-7 items-center rounded-[7px] px-3 text-[11px] font-semibold transition duration-150',
-                mode === item
-                  ? 'bg-fg/[0.09] text-ink-100 shadow-sm'
-                  : 'text-ink-500 hover:text-ink-200',
-              )}
-            >
-              {m.connection.modes[item]}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-4 space-y-3">
-        <p className="text-micro text-ink-500">{m.connection.modeHints[mode]}</p>
 
         {mode === 'system' && (
-          <div className="flex min-h-11 items-center gap-2 rounded-ctl border border-fg/[0.07] bg-well/30 px-3.5 text-mini text-ink-300">
+          <div className="flex items-center gap-2 text-mini text-ink-300">
             {systemProxy ? (
               <>
                 <span className="text-ink-400">{m.connection.systemProxy}:</span>
@@ -317,14 +288,14 @@ export function ConnectionCard({ autoCheck = false }: { autoCheck?: boolean }) {
               aria-label={m.connection.modes.custom}
               aria-invalid={saveError ? true : undefined}
               className={clsx(
-                'h-11 min-w-0 flex-1 rounded-ctl border bg-well/30 px-3.5 font-mono text-mini text-ink-100 outline-none transition placeholder:text-ink-600 focus:border-lime-flash/50',
+                'h-11 min-w-0 flex-1 rounded-ctl border bg-fg/[0.04] px-3.5 font-mono text-mini text-ink-100 outline-none transition placeholder:text-ink-600 focus:border-lime-flash/50',
                 saveError ? 'border-danger/50' : 'border-fg/[0.07]',
               )}
             />
             <button
               type="submit"
               disabled={saving || !draft.trim()}
-              className="flex h-11 items-center gap-1.5 rounded-btn bg-lime-flash px-4 text-mini font-bold text-ink-950 shadow-sm transition hover:bg-lime-soft disabled:opacity-50 active:scale-95"
+              className={buttonStyle.primary}
             >
               {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
               {m.connection.save}
@@ -345,26 +316,26 @@ export function ConnectionCard({ autoCheck = false }: { autoCheck?: boolean }) {
         )}
 
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          <button type="button" onClick={detect} disabled={detecting} className={quietButton}>
+          <button type="button" onClick={detect} disabled={detecting} className={buttonStyle.quiet}>
             {detecting ? (
               <LoaderCircle className="size-3.5 animate-spin" />
             ) : (
-              <Radar className="size-3.5 text-lime-flash" />
+              <Radar className="size-3.5" />
             )}
             {detecting ? m.connection.detecting : m.connection.detect}
           </button>
-          <button type="button" onClick={test} disabled={testing} className={quietButton}>
+          <button type="button" onClick={test} disabled={testing} className={buttonStyle.quiet}>
             {testing ? (
               <LoaderCircle className="size-3.5 animate-spin" />
             ) : (
-              <Activity className="size-3.5 text-lime-flash" />
+              <Activity className="size-3.5" />
             )}
             {testing ? m.connection.testing : m.connection.test}
           </button>
         </div>
 
         {detected && (
-          <div className="animate-fade-up rounded-ctl border border-fg/[0.07] bg-well/20 p-3.5">
+          <div className="animate-fade-up py-1">
             {detected.found.length > 0 ? (
               <>
                 <p className="text-micro font-semibold text-ink-400">{m.connection.detected}</p>
@@ -390,7 +361,7 @@ export function ConnectionCard({ autoCheck = false }: { autoCheck?: boolean }) {
                           <span
                             className={clsx(
                               'flex h-6 items-center gap-1 rounded-full px-2.5 text-micro font-bold',
-                              inUse ? 'text-lime-flash' : 'bg-lime-flash text-ink-950',
+                              inUse ? 'text-lime-flash' : 'bg-lime-flash text-lime-ink',
                             )}
                           >
                             {inUse && <Check className="size-3" />}
@@ -411,7 +382,7 @@ export function ConnectionCard({ autoCheck = false }: { autoCheck?: boolean }) {
         {testFailed && <p className="text-mini text-danger">{m.errors.noAnswer}</p>}
 
         {diagnosis && (
-          <div className="animate-fade-up overflow-hidden rounded-ctl border border-fg/[0.07] bg-well/20">
+          <div className="animate-fade-up overflow-hidden rounded-btn bg-fg/[0.04]">
             <p
               className={clsx(
                 'border-b border-fg/[0.05] px-3.5 py-2.5 text-mini font-semibold',
@@ -473,7 +444,7 @@ export function ConnectionCard({ autoCheck = false }: { autoCheck?: boolean }) {
           </div>
         )}
       </div>
-    </section>
+    </SettingsSection>
   )
 }
 
@@ -514,37 +485,25 @@ export function CookiesCard() {
   const described = status ? describeCookies(status, m) : null
 
   return (
-    <section className={clsx(settingsCard, 'relative z-20 lg:col-span-2')}>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 max-w-lg">
-          <h2 className={settingsCardHeading}>
-            <span className="grid size-7 place-items-center rounded-lg bg-lime-flash/10 text-lime-flash">
-              <Cookie className="size-4" />
-            </span>
-            <span>{m.cookies.title}</span>
-          </h2>
-          <p className="mt-2 text-mini leading-relaxed text-ink-400">
-            {m.cookies.hint} {m.cookies.recommended}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-3">
-          {foundNone && <span className="text-mini text-ink-500">{m.cookies.noneFound}</span>}
-          <Dropdown
-            value={browser}
-            options={options}
-            onChange={(next) => void choose(next)}
-            label={m.cookies.title}
-            placeholder={m.cookies.off}
-            className="w-44"
-          />
-        </div>
+    <SettingsSection
+      title={m.cookies.title}
+      hint={`${m.cookies.hint} ${m.cookies.recommended}`}
+      className="relative z-20"
+    >
+      <div className="flex items-center gap-3 py-2">
+        <Dropdown
+          value={browser}
+          options={options}
+          onChange={(next) => void choose(next)}
+          label={m.cookies.title}
+          placeholder={m.cookies.off}
+          className="w-52"
+        />
+        {foundNone && <span className="text-mini text-ink-400">{m.cookies.noneFound}</span>}
       </div>
 
       {(checking || described || saveFailed) && (
-        <div
-          role="status"
-          className="mt-4 flex gap-2.5 rounded-ctl border border-fg/[0.07] bg-well/20 px-3.5 py-3 animate-fade-up"
-        >
+        <div role="status" className="flex gap-2.5 py-2 animate-fade-up">
           {checking ? (
             <LoaderCircle className="mt-0.5 size-3.5 shrink-0 animate-spin text-ink-400" />
           ) : (
@@ -568,6 +527,6 @@ export function CookiesCard() {
           </div>
         </div>
       )}
-    </section>
+    </SettingsSection>
   )
 }

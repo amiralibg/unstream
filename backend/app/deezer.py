@@ -58,6 +58,8 @@ def _track_result(item: dict) -> SearchResult:
         subtitle=(item.get("artist") or {}).get("name", ""),
         cover_url=(item.get("album") or {}).get("cover_medium"),
         popularity=min(1.0, (item.get("rank") or 0) / 1_000_000),
+        duration_ms=int(item.get("duration") or 0) * 1000,
+        album=(item.get("album") or {}).get("title", ""),
     )
 
 

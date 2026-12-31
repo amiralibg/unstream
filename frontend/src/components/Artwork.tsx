@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Music2 } from 'lucide-react'
+import { Music2, Pause, Play } from 'lucide-react'
 import clsx from 'clsx'
 
 /** Cover art for a library track, with the glyph as its floor.
@@ -18,8 +18,9 @@ export function Artwork({
   alt = '',
   className,
   iconClassName,
-  rounded = 'rounded-[10px]',
+  rounded = 'rounded-ctl',
   overlay,
+  flight,
 }: {
   src?: string
   hasCover?: boolean
@@ -28,6 +29,9 @@ export function Artwork({
   iconClassName?: string
   rounded?: string
   overlay?: React.ReactNode
+  /** The queue id this cover stands for. When that song starts, the cover
+   *  flies from here into the player — see `lib/flight.ts`. */
+  flight?: string
 }) {
   const [broken, setBroken] = useState(false)
 
@@ -39,6 +43,7 @@ export function Artwork({
 
   return (
     <span
+      data-flight={flight}
       className={clsx(
         'relative grid shrink-0 place-items-center overflow-hidden ring-1 transition',
         showImage ? 'bg-black/40 ring-fg/[0.08]' : 'bg-fg/[0.05] ring-fg/[0.06]',
@@ -72,10 +77,33 @@ export function PlayingBars({ className }: { className?: string }) {
       {[0, 1, 2].map((i) => (
         <span
           key={i}
-          className="w-[3px] origin-bottom animate-eq rounded-full bg-lime-flash"
+          className="w-[3px] origin-bottom animate-eq rounded-full bg-[color:var(--signal,var(--color-lime-flash))]"
           style={{ height: `${[10, 16, 12][i]}px`, animationDelay: `${i * 0.18}s` }}
         />
       ))}
+    </span>
+  )
+}
+
+/** What a cover shows about its own song: the bars while it plays, and on
+ *  hover the thing a click will do. Sits inside a `group`. */
+export function PlayOverlay({ active, playing }: { active: boolean; playing: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={clsx(
+        'absolute inset-0 grid place-items-center bg-black/55 text-white transition-opacity duration-150',
+        active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+      )}
+    >
+      {active && playing ? (
+        <>
+          <PlayingBars className="h-4 group-hover:hidden" />
+          <Pause className="hidden size-4 fill-current group-hover:block" />
+        </>
+      ) : (
+        <Play className="size-4 translate-x-px fill-current" />
+      )}
     </span>
   )
 }
@@ -85,7 +113,7 @@ export function PlayingBars({ className }: { className?: string }) {
 export function PlaylistCover({
   covers,
   className,
-  rounded = 'rounded-[10px]',
+  rounded = 'rounded-ctl',
   iconClassName,
 }: {
   covers: string[]

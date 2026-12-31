@@ -82,6 +82,34 @@ A **download** is ours: `jobs.py` owns the threads, so `POST /api/jobs/{id}/canc
 
 A **search** is not ours. It fans out to four providers inside one synchronous request, and there is no handle to call that off — so cancelling drops our end of it and gives the person their page back, which is the whole of what they were asking for. The work finishes into a response nobody reads. Both wear the same word in the UI («لغو», "stop") because the difference is ours, not theirs: what someone means by cancelling is that they want the screen back.
 
+### Finding the right recording
+
+A search for a song returns the song, a live take, a sped-up edit, a dozen covers and a thirty-second preview. The downloader used to trust the first YouTube hit of roughly the right length and, when that failed, the first SoundCloud hit of any kind. In one month of a real install that produced 29 failures and 5 previews out of 50 songs, and the previews were reported as finished downloads.
+
+`sources.py` lists every upload that could be the song and `matching.py` scores each on title, artist and length. Three rules in there look strict and are meant to be:
+
+- **It refuses rather than guesses.** An upload that says cover, remix, live or karaoke is out unless the song asked for says so too, and so is one that names no artist. SoundCloud is full of covers posted under nothing but the song's name. "Not found" can be tried again tomorrow; a stranger's cover saved under the artist's name is noticed months later.
+- **Length alone proves nothing.** It was enough in the first version of this matcher, which happily accepted a karaoke track one second off.
+- **Persian and Latin spellings are compared by their consonants.** "گوگوش" and "Googoosh" share no letters, and nobody agrees on the vowels, but both come down to _ggsh_. This is the transliteration that [does not work for LRCLIB](#matching-and-what-does-not-work), and it works here because we compare two strings we already have instead of guessing one a server will accept.
+
+After a download, `_require_whole_song` measures the file. That check is what makes "done" mean done, so it stays even though the matcher should have caught everything first.
+
+**YouTube refuses addresses, not songs.** A VPN exit it distrusts gets "confirm you're not a bot" for nearly every video, and stays refused for hours. So one refusal rests YouTube for fifteen minutes instead of being rediscovered on every track of an album, and `ytdlp.probe()` asks with one small request before spending fifteen seconds finding out the long way. The probe uses an ordinary music video on purpose: a handful of very famous ones are served to addresses that are refused everything else. The connection test in Settings asks the same question, because YouTube's connectivity endpoint answers everybody and a green row that cannot play a song is worse than a red one.
+
+### Fetching over a connection that stalls
+
+Behind a VPN or a filter a connection rarely fails; it goes quiet. `net.fetch_steady` starts a second request on a new connection when the first has said nothing for a couple of seconds, and takes whichever finishes. Every metadata call and every audio segment goes through it. Use it for any new GET.
+
+SoundCloud's audio is HLS. `media.py` fetches the segments side by side and hands each out as it lands, so the player gets a local playlist (`/api/stream?…&hls=1`) that starts on the first ten seconds while the rest arrives, and a download of a song that is playing costs nothing. Two other ways were measured and rejected: joining the segments into a fragmented mp4 (WebKit and Chrome both read all of it before playing any of it), and streaming raw AAC (starts at once, but seeks land seconds away, which puts synced lyrics out of step). A webview without HLS gets the joined file instead.
+
+### Search answers as it hears
+
+`search.py` yields the whole ranked page again each time a source answers, and `/api/search/stream` sends each as a line of JSON. The page shows the first one and replaces it with every later one **until the person touches the list**; after that, new results only join the end, because a row must not move from under a pointer. Finished pages are kept on disk for an hour, and shown for two weeks while a fresh one loads.
+
+### yt-dlp updates itself, on the desktop
+
+YouTube changes faster than anyone reinstalls an app. `engine.py` checks PyPI once a day, verifies the wheel against PyPI's own SHA-256, and has a separate process import it and load its YouTube extractor before it is trusted. It is used from the next start, and only while it is newer than the bundled copy. A server never does this: a container is replaced, not modified. Deleting the `engine` folder in the app's data directory undoes everything.
+
 ### The desktop's connection, and why it is one setting
 
 On the desktop the egress is the person's own, and for many of them the services are filtered and a VPN is how they reach anything. The app used to follow that VPN only by accident: `urlopen` read the system proxy once, on the first request, so a VPN switched on after launch was never used; it could not read a PAC file or speak SOCKS, which is how many VPN clients offer their proxy; and the Intel macOS sidecar could not verify HTTPS at all, because its OpenSSL looked for certificates where the build machine kept them. Every one of those failures looked the same from the window — search found nothing, and downloads failed.
@@ -100,7 +128,7 @@ The desktop player started as a way to hear the library. It is now a music playe
 
 **Playlists live in a file, not in the webview.** `localStorage` is partitioned by origin, and the desktop's origin includes a port that is re-rolled whenever something else holds it — the bug that once made the app forget its language. That is a click to restore; an evening spent on a playlist is not. `PLAYLISTS_PATH` puts them beside `lyrics.db`, written atomically, and a file that cannot be parsed is left alone rather than overwritten. Exports go into the music folder's `Playlists/` — the app's own folder, so no path ever comes in from a request — as `.unstream.json` (lossless, what import reads) or `.m3u8` (for every other player). Import reads the file in the webview and posts its text, for the same reason. Catalog preview URLs are not kept: they are signed with an expiry and would be dead in a playlist by the next day.
 
-**A stream is relayed, in bounded chunks.** `/api/stream` takes a song's metadata, picks an upload the same way the downloader does, and relays the audio through the backend. Handing the webview the media URL would skip the connection setting above — the webview does not follow it — and YouTube's URLs only work with the headers they were issued with. Upstream ranges are capped at a few megabytes, because googlevideo throttles or cuts an open-ended request; the browser takes a short 206 and asks for the next piece. Formats are restricted to progressive m4a/mp3 first, since HLS cannot be relayed as one URL and Opus-in-WebM is unreliable on WebKit. Resolution costs seconds, so it is cached per song until shortly before the URL's own `expire`, and the player sends a `HEAD` for the next streamed song while the current one plays.
+**A stream is relayed, in bounded chunks.** `/api/stream` takes a song's metadata, picks an upload the same way the downloader does, and relays the audio through the backend. Handing the webview the media URL would skip the connection setting above — the webview does not follow it — and YouTube's URLs only work with the headers they were issued with. Upstream ranges are capped at a few megabytes, because googlevideo throttles or cuts an open-ended request; the browser takes a short 206 and asks for the next piece. Formats are restricted to progressive m4a/mp3 first, since Opus-in-WebM is unreliable on WebKit; SoundCloud's segments take [the other path](#fetching-over-a-connection-that-stalls). Resolution costs seconds, so it is cached per song until shortly before the URL's own `expire`, and the player sends a `HEAD` for the next streamed song while the current one plays.
 
 Both are **desktop-only**. Playlists can be switched on elsewhere with `UNSTREAM_PLAYLISTS`; streaming and autoplay cannot. One playlists file per process would be shared by every visitor of a hosted instance, and a stream relayed by a server costs its bandwidth for every listener — on an address YouTube refuses anyway.
 
@@ -143,6 +171,20 @@ The interface has one chromatic colour, the accent, and everything else is a neu
 - **Overlays are mixed from `fg`, not white.** `bg-white/[0.06]` is a hover wash on a dark page and nothing at all on a white one, so translucent washes and hairlines mix from `fg`, which is white in dark modes and the page's own ink in light ones. Recessed areas (input wells) mix from `well` for the same reason. A solid `text-white` on a danger button stays white: it is on red, not on the page.
 - **The light accents are deeper than the dark ones.** Both accents are also text — the playing row's title, the active tab — and lime or sky blue on white fail contrast. Light mode deepens lime to olive and azure to royal blue, and flips the text on accent buttons to white.
 - **The splash screen and the manifest keep the original palette.** The splash is its own window and shows before any preference can be read, and the manifest is read by the OS at install time — neither can follow a setting, so they show the default.
+
+## One frame, one of each control
+
+The desktop's tabs had drifted: titles at four sizes in four places, two of them on a different background, six hand-drawn versions of the same segmented control, and about fifteen corner radii against the three `index.css` allows. What holds it together now:
+
+- **`DesktopPage`** is the frame of every tab: title, one quiet fact beside it, actions, content. Discover keeps its own markup and matches the same measurements. A new tab uses the frame.
+- **`Segmented`** is the only pick-one-of-a-few control, and `buttonStyle` in `DesktopPage.tsx` has the three buttons there are. One primary per view.
+- **Settings are rows on the page**, separated by a line. They were cards inside cards.
+- **Corners** are `rounded-ctl`, `rounded-btn`, `rounded-panel` or full. An arbitrary `rounded-[…]` is a mistake.
+- **There is one search box on the desktop**, in the title bar. It opens the palette, and shows the current search.
+
+**Motion says something or isn't there.** The cover of a song someone clicks flies to the player (`lib/flight.ts`), because it shows where the song went; a queue moving on by itself animates nothing. The ring around the download arrow is the download. Tabs change instantly.
+
+On the website the record in the hero carries the character, and it has one rule: whatever happens on the page happens to it. It changes from 33 to 45 while a search runs, it can be scratched by hand, and it has a B-side. The easter eggs are found, never advertised: tap the line above the headline to a beat for its tempo, type `cassette`, or press the emblem five times.
 
 <a id="typeface"></a>
 

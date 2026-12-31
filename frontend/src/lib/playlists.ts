@@ -13,6 +13,7 @@ import {
   type PlaylistTrack,
   type PlaylistTrackInput,
   type Recommendation,
+  type SearchResult,
   type Track,
 } from './api'
 import { useMessages } from './i18n'
@@ -138,6 +139,23 @@ export function streamQueueItem(track: Track): QueueItem {
       source_url: track.source_url,
     },
   }
+}
+
+/** A song straight from the search results, before anything has opened it. */
+export function resultQueueItem(result: SearchResult): QueueItem {
+  return streamQueueItem({
+    id: result.dedup_key,
+    title: result.name,
+    artists: [result.subtitle],
+    album: result.album ?? '',
+    duration_ms: result.duration_ms ?? 0,
+    cover_url: result.cover_url,
+    track_number: 0,
+    release_date: '',
+    preview_url: null,
+    // Uploads are their own source; a catalog page has no audio to give.
+    source_url: result.source === 'youtube' || result.source === 'soundcloud' ? result.url : null,
+  })
 }
 
 /** An autoplay suggestion as the player wants it: the file when it's on

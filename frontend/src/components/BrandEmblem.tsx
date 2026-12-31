@@ -50,7 +50,7 @@ export function BrandEmblem({
         'relative grid shrink-0 place-items-center overflow-hidden border border-fg/[0.12] bg-ink-900',
         'shadow-[0_2px_10px_color-mix(in_oklab,var(--color-shade)_24%,transparent),inset_0_1px_0_rgba(255,255,255,0.08)]',
         'transition-transform duration-200 ease-out',
-        sm ? 'size-7 rounded-[9px]' : 'size-8.5 rounded-[11px]',
+        sm ? 'size-7 rounded-ctl' : 'size-8.5 rounded-btn',
         studioMode && 'border-[color:var(--signal,var(--color-lime-flash))]/45',
         className,
       )}

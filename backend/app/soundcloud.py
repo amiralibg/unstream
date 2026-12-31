@@ -305,6 +305,7 @@ def _track_result(item: dict) -> SearchResult | None:
         # A fifth of the range: a fan upload with ten million plays is still
         # not a better answer than the catalog's own entry.
         popularity=0.2 * popularity(item.get("playback_count"), 10_000_000),
+        duration_ms=int(item.get("full_duration") or item.get("duration") or 0),
     )
 
 

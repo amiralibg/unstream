@@ -12,7 +12,9 @@ from app.models import ProviderError, SearchResult
 
 
 def result(kind, name, subtitle="", source="deezer", popularity=0.0):
-    return SearchResult(kind, name, name, subtitle, None, f"https://x/{name}", source, popularity)
+    return SearchResult(
+        kind, name, name, subtitle, None, f"https://x/{name}", source, popularity=popularity
+    )
 
 
 @pytest.fixture
@@ -51,6 +53,11 @@ def test_a_persian_query_is_ranked():
         [[result("track", "چیز دیگر", "کسی"), result("track", "پل", "گوگوش")]], "گوگوش پل"
     )
     assert ranked[0].name == "پل"
+
+
+def test_a_letter_that_only_looks_the_same_comes_second():
+    songs = [result("track", "آبی", "مهران"), result("track", "شب", "ابی")]
+    assert search.merge([songs], "ابی")[0].subtitle == "ابی"
 
 
 def test_an_artists_name_finds_the_artist_and_their_songs():

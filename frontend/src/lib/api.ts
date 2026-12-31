@@ -85,7 +85,7 @@ export const QUALITIES = ['128', '192', '320', 'original'] as const
 
 export type Quality = (typeof QUALITIES)[number]
 
-export const DEFAULT_QUALITY: Quality = '192'
+export const DEFAULT_QUALITY: Quality = 'original'
 
 /** "original" is a word and comes from the dictionary; the bitrates are a
  *  quantity the UI is stating, so they get the locale's digits. (File
@@ -111,6 +111,11 @@ export interface SearchResult {
   /** Server-computed identity (kind + name + artist). The backend dedupes
    *  within a page; the client reuses this key to dedupe across pages. */
   dedup_key: string
+  /** Tracks only, and 0 / '' when the source didn't say. */
+  duration_ms?: number
+  album?: string
+  /** How well it answers the query; results arrive sorted by it. */
+  score?: number
 }
 
 export interface SearchPage {
@@ -313,6 +318,46 @@ export async function searchCatalog(
   signal?: AbortSignal,
 ): Promise<SearchPage> {
   return request<SearchPage>('GET', '/search', { params: { q: query, page }, signal })
+}
+
+/** The first page of a search, handed over as each source answers. `onPage`
+ *  gets the whole ranked list so far every time, so the latest call is always
+ *  the one to show. Resolves with the finished page. */
+export async function streamSearch(
+  query: string,
+  onPage: (page: SearchPage) => void,
+  signal?: AbortSignal,
+): Promise<SearchPage> {
+  let res: Response
+  try {
+    res = await fetch(buildUrl('/search/stream', { q: query }), { signal })
+  } catch (err) {
+    if (isCanceled(err)) throw err
+    throw new HttpError(err instanceof Error ? err.message : 'Network error', null)
+  }
+  if (!res.ok || !res.body) {
+    const data: unknown = await res.json().catch(() => null)
+    throw new HttpError(`HTTP ${res.status}`, res.status, data)
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let pending = ''
+  let last: SearchPage | null = null
+  for (;;) {
+    const { done, value } = await reader.read()
+    pending += value ?? ''
+    const lines = pending.split('\n')
+    pending = lines.pop() ?? ''
+    for (const line of lines) {
+      if (!line) continue
+      const page = JSON.parse(line) as SearchPage & { error?: string }
+      if (page.error) throw new HttpError(page.error, 400, { detail: page.error })
+      last = page
+      onPage(page)
+    }
+    if (done) break
+  }
+  if (!last) throw new HttpError('The search ended early', null)
+  return last
 }
 
 /** Append a page, dropping anything already on screen. */
