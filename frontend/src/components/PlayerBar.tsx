@@ -1,12 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'motion/react'
 import {
-  ArrowDownToLine,
   Captions,
-  Check,
   ListMusic,
   ListPlus,
-  LoaderCircle,
   ChevronUp,
   Repeat,
   Repeat1,
@@ -25,11 +22,13 @@ import { useCoverColor } from '../lib/coverColor'
 import { songDownloadUrl, useDownloads } from '../lib/downloads'
 import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
 import type { Messages } from '../lib/locales/en'
+import { flyCover } from '../lib/flight'
 import { EASE_OUT, SPRING_SNAPPY } from '../lib/motion'
 import { usePlayer, usePlayerTime, usePlayerVolume } from '../lib/player'
 import { useToast } from '../lib/toast'
 import { Artwork, PlayingBars } from './Artwork'
 import './player.css'
+import { DownloadGlyph, jobFraction } from './QuickDownload'
 import { QueuePanel } from './QueuePanel'
 import { SongMenu } from './SongMenu'
 
@@ -56,7 +55,7 @@ function Scrubber({ m }: { m: Messages }) {
       dir="ltr"
       className="player-seek flex w-full min-w-0 items-center gap-2.5 max-sm:col-span-2 sm:col-start-2 sm:row-start-2"
     >
-      <span className="shrink-0 text-[10px] tabular-nums text-ink-300">{clock(time, m)}</span>
+      <span className="shrink-0 text-micro tabular-nums text-ink-300">{clock(time, m)}</span>
       <div
         ref={trackRef}
         className="relative flex min-w-0 flex-1 items-center"
@@ -71,7 +70,7 @@ function Scrubber({ m }: { m: Messages }) {
         {hover && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -top-7 hidden -translate-x-1/2 rounded-md border border-fg/10 bg-ink-900/95 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-ink-100 shadow-lg backdrop-blur-md sm:block"
+            className="pointer-events-none absolute -top-7 hidden -translate-x-1/2 rounded-ctl border border-fg/10 bg-ink-900/95 px-1.5 py-0.5 text-micro font-medium tabular-nums text-ink-100 shadow-lg backdrop-blur-md sm:block"
             style={{ left: `${hover.pct * 100}%` }}
           >
             {clock(hover.seconds, m)}
@@ -92,7 +91,7 @@ function Scrubber({ m }: { m: Messages }) {
           }}
         />
       </div>
-      <span className="shrink-0 text-[10px] tabular-nums text-ink-300">{clock(max, m)}</span>
+      <span className="shrink-0 text-micro tabular-nums text-ink-300">{clock(max, m)}</span>
     </div>
   )
 }
@@ -166,6 +165,7 @@ function DownloadCurrent({ song }: { song: PlaylistTrackInput }) {
   const live = entry && !entry.expired ? entry : null
   const queued = live != null && !live.job?.finished
   const done = live?.job?.finished ?? false
+  const fraction = jobFraction(live?.job)
 
   const handleClick = async () => {
     if (pending || queued) return
@@ -196,13 +196,18 @@ function DownloadCurrent({ song }: { song: PlaylistTrackInput }) {
       aria-label={m.quick.download(title)}
       className="grid size-8 shrink-0 place-items-center rounded-full text-ink-400 transition hover:bg-fg/[0.06] hover:text-lime-flash active:scale-90"
     >
-      {pending || queued ? (
-        <LoaderCircle className="size-4 animate-spin text-lime-flash" />
-      ) : done ? (
-        <Check className="size-4 text-lime-flash" />
-      ) : (
-        <ArrowDownToLine className="size-4" />
-      )}
+      <DownloadGlyph
+        state={
+          done
+            ? 'done'
+            : queued && fraction > 0
+              ? 'running'
+              : pending || queued
+                ? 'waiting'
+                : 'idle'
+        }
+        fraction={fraction}
+      />
     </button>
   )
 }
@@ -296,6 +301,12 @@ export function PlayerBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current])
 
+  const artRef = useRef<HTMLButtonElement | null>(null)
+  const currentId = current?.id
+  useLayoutEffect(() => {
+    if (currentId) flyCover(currentId, artRef.current)
+  }, [currentId])
+
   if (!current) return null
 
   const RepeatIcon = repeat === 'one' ? Repeat1 : Repeat
@@ -345,6 +356,7 @@ export function PlayerBar({
         <span aria-hidden="true" className="desktop-pill-bg hidden sm:block" />
         <div className="player-song relative z-10 flex min-w-0 items-center gap-3 sm:row-span-2">
           <button
+            ref={artRef}
             type="button"
             onClick={onExpand}
             aria-label={m.player.karaoke}
@@ -377,7 +389,7 @@ export function PlayerBar({
               >
                 <span
                   className={clsx(
-                    'block truncate text-[13px] font-semibold',
+                    'block truncate text-mini font-semibold',
                     startAlign,
                     failed ? 'text-danger' : 'text-ink-100',
                     faNumerals(current.title),

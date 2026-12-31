@@ -8,9 +8,14 @@
   --hair: color-mix(in srgb, var(--color-ink-100) 9%, transparent);
   font-size: 14px;
   & .spread {
-    max-width: 1180px;
+    /* The same frame as DesktopPage: title and edges must not move between
+       this tab and the others. */
+    max-width: 68rem;
     margin: auto;
-    padding: clamp(18px, 3.6cqw, 40px) clamp(18px, 4cqw, 48px) 48px;
+    padding: 24px 20px 48px;
+    @media (width >= 40rem) {
+      padding-inline: 32px;
+    }
   }
   & header,
   & .header-actions,
@@ -30,7 +35,8 @@
     flex-wrap: wrap;
   }
   & header {
-    margin-bottom: 22px;
+    min-height: 36px;
+    margin-bottom: 16px;
   }
   & h1,
   & h2,
@@ -41,20 +47,20 @@
     text-wrap: balance;
   }
   & h1 {
-    font-size: clamp(28px, 3.4cqw, 40px);
+    font-size: var(--text-title);
+    line-height: 1.3;
   }
   & h2 {
     font-size: clamp(19px, 2.2cqw, 24px);
   }
   &:dir(ltr) :is(h1, h2, strong) {
-    letter-spacing: -0.03em;
+    letter-spacing: -0.015em;
   }
   & small {
     font-size: 12px;
     color: var(--muted);
   }
-  & button {
-    cursor: pointer;
+  & button:not([role='radio']) {
     min-height: 40px;
   }
   & button:disabled {
@@ -92,54 +98,6 @@
     filter: brightness(1.06);
   }
 
-  /* Opal / Apple-style Segmented Glass Pill Switcher */
-  & .segment-nav {
-    display: inline-flex;
-    align-items: center;
-    padding: 4px;
-    border-radius: 999px;
-    background: color-mix(in oklab, var(--color-fg) 6%, transparent);
-    border: 1px solid color-mix(in oklab, var(--color-fg) 9%, transparent);
-    gap: 2px;
-  }
-  & .segment-nav button {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-height: 34px;
-    padding: 0 16px;
-    border-radius: 999px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--muted);
-    transition: color 180ms ease;
-  }
-  & .segment-nav button[aria-pressed='true'] {
-    color: var(--color-ink-100);
-  }
-  & .segment-nav button > svg,
-  & .segment-nav button > span:not(.tab-pill) {
-    position: relative;
-    z-index: 1;
-  }
-  & .segment-nav button[aria-pressed='true'] svg {
-    color: var(--signal, var(--accent));
-  }
-  & .segment-nav .tab-pill {
-    position: absolute;
-    inset: 0;
-    border-radius: 999px;
-    background: linear-gradient(
-      180deg,
-      color-mix(in oklab, var(--color-fg) 14%, transparent),
-      color-mix(in oklab, var(--color-fg) 7%, transparent)
-    );
-    box-shadow:
-      0 2px 10px rgba(0, 0, 0, 0.35),
-      inset 0 1px 0 color-mix(in oklab, var(--color-fg) 15%, transparent);
-  }
   & .paused-note {
     margin: -10px 0 16px;
     font-size: 12px;
@@ -186,7 +144,7 @@
     border: 1px solid var(--hair);
     box-shadow: inset 0 1px 0 color-mix(in oklab, var(--color-fg) 10%, transparent);
     padding: 16px 22px;
-    border-radius: 20px;
+    border-radius: var(--radius-panel);
   }
   & .privacy label {
     display: flex;
@@ -205,20 +163,11 @@
     gap: 6%;
     position: relative;
     isolation: isolate;
-    overflow: hidden;
     min-height: 360px;
-    padding: 5.5%;
-    border-radius: 26px;
-    background: linear-gradient(
-      140deg,
-      color-mix(in srgb, var(--accent) 14%, var(--color-panel)),
-      var(--color-ink-900)
-    );
-    border: 1px solid color-mix(in oklab, var(--color-fg) 9%, transparent);
-    box-shadow: inset 0 1px 0 color-mix(in oklab, var(--color-fg) 10%, transparent);
+    padding: 4% 0;
   }
   & .welcome h2 {
-    font-size: clamp(28px, 4.2cqw, 48px);
+    font-size: clamp(26px, 3.2cqw, 34px);
   }
   & .welcome > div:last-child {
     flex: 1;
@@ -310,7 +259,7 @@
     gap: 5.5%;
     text-align: start;
     padding: 4.5%;
-    border-radius: 24px;
+    border-radius: var(--radius-panel);
     background:
       radial-gradient(
         ellipse 90% 95% at 22% 15%,
@@ -430,7 +379,7 @@
   & .notes {
     margin-top: 20px;
     padding: 4px 20px;
-    border-radius: 20px;
+    border-radius: var(--radius-panel);
     background: linear-gradient(
       180deg,
       color-mix(in oklab, var(--color-fg) 5.5%, var(--color-panel)),
@@ -466,7 +415,7 @@
     width: 100%;
     text-align: start;
     padding: 8px 10px;
-    border-radius: 14px;
+    border-radius: var(--radius-btn);
     transition: background-color 150ms ease;
   }
   & .listen:hover {
@@ -507,7 +456,7 @@
     gap: 12px;
     min-height: 260px;
     padding: 32px;
-    border-radius: 24px;
+    border-radius: var(--radius-panel);
     border: 1px solid var(--hair);
     background: linear-gradient(
       180deg,
@@ -519,7 +468,7 @@
   & .map-emblem {
     width: 52px;
     height: 52px;
-    border-radius: 18px;
+    border-radius: var(--radius-panel);
     display: grid;
     place-items: center;
     background: color-mix(in oklab, var(--color-fg) 8%, transparent);
@@ -528,7 +477,7 @@
   }
   & .discover-skeleton .skel-pick {
     height: 196px;
-    border-radius: 24px;
+    border-radius: var(--radius-panel);
   }
 }
 
@@ -608,13 +557,6 @@
 }
 
 html[data-palette='mono'] .discovery {
-  & .welcome {
-    background: linear-gradient(
-      180deg,
-      color-mix(in oklab, var(--color-fg) 6%, var(--color-panel)),
-      color-mix(in oklab, var(--color-fg) 2%, var(--color-panel))
-    );
-  }
   & .record svg {
     color: #171717;
   }
@@ -638,13 +580,14 @@ html[data-palette='mono'] .discovery {
     content: '';
     position: absolute;
     inset-block: -26px;
-    inset-inline-end: 2%;
-    width: 66%;
+    /* Between the title and the controls, touching neither. */
+    inset-inline-start: 16%;
+    width: 50%;
     z-index: -1;
     pointer-events: none;
     background: var(--color-ink-100);
     mask: url('../assets/signal.png') center/100% 100% no-repeat;
-    opacity: 0.34;
+    opacity: 0.22;
   }
   .discovery header:dir(rtl)::before {
     transform: scaleX(-1);

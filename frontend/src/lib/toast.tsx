@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { CircleAlert, CircleCheck, Info, X } from 'lucide-react'
 import clsx from 'clsx'
+import { isDesktop } from './desktop'
 import { useMessages } from './i18n'
 
 export type ToastKind = 'success' | 'error' | 'info'
@@ -75,13 +76,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           up the dock sits in the opposite corner and the lift is dropped. */}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-3 bottom-[calc(0.75rem+var(--safe-bottom)+var(--dock-lift,0px))] z-60 flex flex-col gap-2 sm:inset-x-auto sm:start-5 sm:bottom-[calc(1.25rem+var(--safe-bottom))] sm:w-80"
+        className={clsx(
+          'pointer-events-none fixed inset-x-3 bottom-[calc(0.75rem+var(--safe-bottom)+var(--dock-lift,0px))] z-60 flex flex-col gap-2 sm:inset-x-auto sm:start-5 sm:w-80',
+          // Clear of the player, whose song name sits in this same corner.
+          isDesktop() ? 'sm:bottom-28' : 'sm:bottom-[calc(1.25rem+var(--safe-bottom))]',
+        )}
       >
         {toasts.map((toast) => (
           <div
             key={toast.id}
             className={clsx(
-              'pointer-events-auto flex items-center gap-2.5 rounded-[18px] border bg-ink-900/92 px-4 py-3 text-mini text-ink-100 shadow-[0_16px_42px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl transition-all duration-200',
+              'pointer-events-auto flex items-center gap-2.5 rounded-panel border bg-ink-900/92 px-4 py-3 text-mini text-ink-100 shadow-[0_16px_42px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl transition-all duration-200',
               toast.kind === 'success'
                 ? 'border-[color:var(--signal,var(--color-lime-flash))]/35'
                 : toast.kind === 'error'

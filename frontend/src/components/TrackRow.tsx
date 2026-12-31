@@ -29,6 +29,8 @@ interface Props {
   onPlay?: () => void
   /** This row's song in the player: the one loaded, and whether it's sounding. */
   playback?: { active: boolean; playing: boolean; loading: boolean }
+  /** The queue id its cover flies to the player as. */
+  flight?: string
   /** Extra per-row actions — the desktop's queue and playlist menu. */
   menu?: ReactNode
 }
@@ -45,7 +47,7 @@ function Equalizer() {
       {[0, 150, 300].map((delay) => (
         <span
           key={delay}
-          className="w-[3px] origin-bottom animate-eq rounded-sm bg-lime-flash"
+          className="w-[3px] origin-bottom animate-eq rounded-full bg-[color:var(--signal,var(--color-lime-flash))]"
           style={{ animationDelay: `${delay}ms` }}
         />
       ))}
@@ -66,6 +68,7 @@ export function TrackRow({
   style,
   onPlay,
   playback,
+  flight,
   menu,
 }: Props) {
   const m = useMessages()
@@ -84,8 +87,13 @@ export function TrackRow({
   const isLoading = onPlay ? Boolean(playback?.active && playback.loading) : previewLoading
 
   return (
-    <li style={style} className="group relative border-b border-ink-800 last:border-b-0">
-      <div className="flex items-center gap-4 px-5 py-3 transition-colors group-hover:bg-ink-800/40">
+    <li style={style} className="group relative">
+      <div
+        className={clsx(
+          'flex min-h-14 items-center gap-3 rounded-btn px-2.5',
+          isCurrentPreview ? 'bg-fg/[0.07]' : 'group-hover:bg-fg/[0.045]',
+        )}
+      >
         {onToggleSelect && (
           <button
             onClick={onToggleSelect}
@@ -93,7 +101,7 @@ export function TrackRow({
             aria-checked={selected}
             aria-label={m.track.select(track.title)}
             className={clsx(
-              'tap-target grid size-5 shrink-0 place-items-center rounded-[6px] border transition-all duration-150 active:scale-90',
+              'tap-target grid size-5 shrink-0 place-items-center rounded-ctl border transition-all duration-150 active:scale-90',
               selected
                 ? 'border-lime-flash bg-lime-flash text-lime-ink'
                 : 'border-ink-500/80 bg-ink-900/60 text-transparent hover:border-lime-flash/60',
@@ -103,7 +111,7 @@ export function TrackRow({
           </button>
         )}
 
-        <span className="w-6 shrink-0 text-end font-display text-mini tabular-nums text-ink-600">
+        <span className="w-6 shrink-0 text-end font-display text-mini tabular-nums text-ink-400">
           {isCurrentPreview ? <Equalizer /> : m.app.num(index)}
         </span>
 
@@ -111,11 +119,9 @@ export function TrackRow({
           <img
             src={track.cover_url}
             alt=""
+            data-flight={flight}
             loading="lazy"
-            className={clsx(
-              'size-10 shrink-0 rounded-ctl object-cover transition duration-300',
-              isCurrentPreview && 'ring-2 ring-lime-flash/70',
-            )}
+            className={clsx('size-10 shrink-0 rounded-ctl object-cover transition duration-300')}
           />
         ) : (
           <div className="size-10 shrink-0 rounded-ctl bg-ink-800" />
@@ -124,16 +130,16 @@ export function TrackRow({
         <div className={clsx('min-w-0 flex-1', startAlign)} dir="auto">
           <p
             className={clsx(
-              'truncate text-body font-medium transition-colors',
+              'truncate text-mini font-medium',
               faNumerals(track.title),
-              isCurrentPreview ? 'text-lime-flash' : 'text-ink-100',
+              'text-ink-100',
             )}
           >
             {track.title}
           </p>
           <p
             className={clsx(
-              'truncate text-mini text-ink-400',
+              'truncate text-micro text-ink-400',
               faNumerals(track.artists.join(', ')),
             )}
           >
@@ -141,13 +147,13 @@ export function TrackRow({
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex shrink-0 items-center gap-1">
           {onLyrics && (
             <button
               onClick={onLyrics}
               title={m.lyrics.label}
               aria-label={m.lyrics.open(track.title)}
-              className="tap-target grid size-8 shrink-0 place-items-center rounded-ctl border border-ink-700 text-ink-400 transition duration-200 hover:border-lime-flash/50 hover:text-lime-flash active:scale-90 pointer-fine:opacity-60 pointer-fine:group-hover:opacity-100"
+              className="tap-target grid size-9 shrink-0 place-items-center rounded-full text-ink-400 transition-[background-color,color,opacity] duration-150 hover:bg-fg/[0.08] hover:text-ink-100 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
             >
               <Captions className="size-4" />
             </button>
@@ -173,10 +179,8 @@ export function TrackRow({
                     : m.track.previewPlayFor(track.title)
               }
               className={clsx(
-                'tap-target grid size-8 shrink-0 place-items-center rounded-ctl border transition duration-200 active:scale-90',
-                isCurrentPreview
-                  ? 'border-lime-flash/50 bg-lime-flash/10 text-lime-flash'
-                  : 'border-ink-700 text-ink-400 hover:border-lime-flash/50 hover:text-lime-flash',
+                'tap-target grid size-9 shrink-0 place-items-center rounded-full text-ink-400 transition-[background-color,color,opacity] duration-150 hover:bg-fg/[0.08] hover:text-ink-100',
+                isCurrentPreview && 'text-ink-100',
               )}
             >
               {isCurrentPreview && isLoading ? (
@@ -228,7 +232,7 @@ export function TrackRow({
             </span>
           ) : (
             <>
-              <span className="text-mini text-ink-400 tabular-nums">
+              <span className="w-11 text-center text-micro text-ink-400 tabular-nums">
                 {track.duration_ms > 0 ? formatDuration(track.duration_ms, m.app.num) : '—'}
               </span>
               {onDownload && (
@@ -239,10 +243,8 @@ export function TrackRow({
                   aria-label={m.track.downloadFor(track.title)}
                   aria-busy={downloading}
                   className={clsx(
-                    'tap-target grid size-8 shrink-0 place-items-center rounded-ctl border transition duration-200 active:scale-90',
-                    downloading
-                      ? 'cursor-not-allowed border-lime-flash/40 text-lime-flash opacity-70'
-                      : 'border-ink-700 text-ink-400 hover:border-lime-flash/50 hover:text-lime-flash pointer-fine:opacity-60 pointer-fine:group-hover:opacity-100',
+                    'tap-target grid size-9 shrink-0 place-items-center rounded-full text-ink-400 transition-[background-color,color,opacity] duration-150 hover:bg-fg/[0.08] hover:text-ink-100',
+                    downloading && 'pointer-events-none opacity-60',
                   )}
                 >
                   {downloading ? (
@@ -258,7 +260,7 @@ export function TrackRow({
       </div>
 
       {active && (
-        <div className="absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-ink-800">
+        <div className="absolute inset-x-2.5 bottom-0 h-0.5 overflow-hidden rounded-full bg-fg/[0.08]">
           {status === 'downloading' ? (
             <div
               className="h-full bg-lime-flash transition-[width] duration-500 ease-out"

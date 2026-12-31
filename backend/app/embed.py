@@ -40,7 +40,7 @@ def _http_get(url: str, headers: dict[str, str], timeout: float = 15) -> bytes:
     if urlopen is not _DEFAULT_URLOPEN:
         with urlopen(Request(url, headers=headers), timeout=timeout) as resp:
             return resp.read()
-    return net.fetch_bytes(url, headers=headers, timeout=timeout)
+    return net.fetch_steady(url, headers=headers, timeout=timeout, attempts=3)
 
 _USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "

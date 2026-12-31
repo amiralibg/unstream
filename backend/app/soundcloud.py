@@ -17,12 +17,14 @@ import json
 import re
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from . import net
-from .models import Collection, ProviderError, SearchResult, Track
+from . import media, net, store
+from .models import Collection, ProviderError, SearchResult, Track, popularity
 
 _API = "https://api-v2.soundcloud.com"
 _USER_AGENT = (
@@ -44,6 +46,7 @@ _client_id_lock = threading.Lock()
 # answers every API call from some addresses (VPN exits, mostly) with 401, and
 # re-scraping ten pages of JS per call made each search pay for it four times.
 _CLIENT_ID_FRESH_SECONDS = 300
+_CLIENT_ID_KEEP_SECONDS = 14 * 86400
 
 
 def is_soundcloud_url(url: str) -> bool:
@@ -51,7 +54,7 @@ def is_soundcloud_url(url: str) -> bool:
 
 
 def _fetch(url: str) -> str:
-    return net.fetch_bytes(url, headers={"User-Agent": _USER_AGENT}, timeout=15).decode(
+    return net.fetch_steady(url, headers={"User-Agent": _USER_AGENT}, attempts=3).decode(
         "utf-8", errors="replace"
     )
 
@@ -73,17 +76,25 @@ def _scrape_client_id() -> str:
 def _get_client_id(force_refresh: bool = False) -> str:
     global _client_id, _client_id_at
     with _client_id_lock:
+        if _client_id is None and not force_refresh:
+            # Learning the id reads a dozen script files, and it changes every
+            # few weeks. Yesterday's is right almost always, and the 401 path
+            # below replaces it when it is not.
+            saved = store.get("soundcloud", "client_id", _CLIENT_ID_KEEP_SECONDS)
+            if isinstance(saved, str):
+                _client_id = saved
         if _client_id is None or force_refresh:
             try:
                 _client_id = _scrape_client_id()
             except (URLError, OSError, HTTPError) as exc:
                 raise ProviderError(f"Could not reach SoundCloud: {exc}") from exc
             _client_id_at = time.monotonic()
+            store.put("soundcloud", "client_id", _client_id)
         return _client_id
 
 
 def _client_id_is_fresh() -> bool:
-    return time.monotonic() - _client_id_at < _CLIENT_ID_FRESH_SECONDS
+    return _client_id_at > 0 and time.monotonic() - _client_id_at < _CLIENT_ID_FRESH_SECONDS
 
 
 def _with_client_id(url: str, client_id: str) -> str:
@@ -291,6 +302,10 @@ def _track_result(item: dict) -> SearchResult | None:
         cover_url=_artwork(item),
         url=item["permalink_url"],
         source="soundcloud",
+        # A fifth of the range: a fan upload with ten million plays is still
+        # not a better answer than the catalog's own entry.
+        popularity=0.2 * popularity(item.get("playback_count"), 10_000_000),
+        duration_ms=int(item.get("full_duration") or item.get("duration") or 0),
     )
 
 
@@ -307,6 +322,7 @@ def _user_result(item: dict) -> SearchResult | None:
         or None,
         url=item["permalink_url"],
         source="soundcloud",
+        popularity=0.5 * popularity(item.get("followers_count"), 5_000_000),
     )
 
 
@@ -352,17 +368,115 @@ def search(query: str, page: int = 0) -> list[SearchResult]:
             limit=PAGE_QUOTA["playlist"], offset=offset("playlist"),
         )
 
-    results: list[SearchResult] = []
-    for item in tracks.result().get("collection") or []:
-        if r := _track_result(item):
-            results.append(r)
-    for item in users.result().get("collection") or []:
-        if r := _user_result(item):
-            results.append(r)
-    for item in albums.result().get("collection") or []:
-        if r := _set_result(item, "album"):
-            results.append(r)
-    for item in playlists.result().get("collection") or []:
-        if r := _set_result(item, "playlist"):
-            results.append(r)
-    return results
+    # One of the four failing costs its own section, not the whole search.
+    if errors := [e for f in (tracks, users, albums, playlists) if (e := f.exception())]:
+        if len(errors) == 4:
+            raise errors[0]
+
+    def rows(future) -> list[dict]:
+        return [] if future.exception() else future.result().get("collection") or []
+
+    found = [
+        *(_track_result(item) for item in rows(tracks)),
+        *(_user_result(item) for item in rows(users)),
+        *(_set_result(item, "album") for item in rows(albums)),
+        *(_set_result(item, "playlist") for item in rows(playlists)),
+    ]
+    return [r for r in found if r]
+
+
+# --------------------------------------------------------------------------
+# Audio
+
+
+@dataclass(frozen=True)
+class Upload:
+    """One SoundCloud track that can be played in full."""
+
+    url: str
+    title: str
+    uploader: str
+    seconds: float
+    streams: tuple[tuple[str, str], ...]  # (preset, API url), best first
+    auth: str
+
+
+# AAC at 160 is the best SoundCloud gives anyone without a subscription, and
+# every player on every platform reads it.
+_PRESETS = ("aac_160", "mp3", "aac_96", "opus", "aac")
+_EXT = {"aac": "m4a", "mp3": "mp3", "opu": "opus"}
+
+_uploads: OrderedDict[str, Upload] = OrderedDict()
+_uploads_lock = threading.Lock()
+
+
+def _upload(item: dict) -> Upload | None:
+    """The track as something to fetch, or None if only a preview, a locked
+    stream or nothing at all is on offer."""
+    if item.get("policy") in ("SNIP", "BLOCK") or not item.get("permalink_url"):
+        return None
+    streams = []
+    for entry in (item.get("media") or {}).get("transcodings") or []:
+        preset = entry.get("preset") or ""
+        protocol = (entry.get("format") or {}).get("protocol") or ""
+        if entry.get("snipped") or protocol != "hls" or not entry.get("url"):
+            continue
+        rank = next((i for i, p in enumerate(_PRESETS) if preset.startswith(p)), None)
+        if rank is not None:
+            streams.append((rank, preset, entry["url"]))
+    if not streams:
+        return None
+    upload = Upload(
+        url=item["permalink_url"],
+        title=item.get("title") or "",
+        uploader=(item.get("user") or {}).get("username") or "",
+        seconds=(item.get("full_duration") or item.get("duration") or 0) / 1000,
+        streams=tuple((preset, url) for _, preset, url in sorted(streams)),
+        auth=item.get("track_authorization") or "",
+    )
+    with _uploads_lock:
+        _uploads[upload.url] = upload
+        while len(_uploads) > 500:
+            _uploads.popitem(last=False)
+    return upload
+
+
+def uploads(query: str, limit: int = 20) -> list[Upload]:
+    """Every full-length upload a search turns up, in SoundCloud's order."""
+    page = _api("/search/tracks", q=query, limit=limit)
+    return [u for item in page.get("collection") or [] if (u := _upload(item))]
+
+
+def upload_at(url: str) -> Upload:
+    """The track on one page. Raises when it cannot be played in full."""
+    with _uploads_lock:
+        known = _uploads.get(url)
+    if known:
+        return known
+    item = _api("/resolve", url=url)
+    found = _upload(item) if item.get("kind") == "track" else None
+    if not found:
+        raise ProviderError("SoundCloud only offers a preview of that track.")
+    return found
+
+
+def open_song(upload: Upload) -> media.Song:
+    """Start fetching an upload's audio. Shared with anyone else who wants it."""
+
+    def find() -> media.Playlist:
+        last: Exception | None = None
+        for preset, api_url in upload.streams:
+            try:
+                separator = "&" if "?" in api_url else "?"
+                signed = f"{api_url}{separator}{urlencode({'track_authorization': upload.auth})}"
+                playlist_url = _get_json(signed)["url"]
+                return media.parse_playlist(
+                    _fetch(playlist_url), playlist_url, _EXT.get(preset[:3], "m4a")
+                )
+            except (ProviderError, media.MediaError, OSError, KeyError, TypeError) as exc:
+                last = exc
+        with _uploads_lock:
+            _uploads.pop(upload.url, None)  # its authorization may have expired
+        raise media.MediaError(f"SoundCloud would not serve that track: {last}")
+
+    return media.open_song(upload.url, find)

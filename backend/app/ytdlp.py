@@ -10,12 +10,14 @@ Tracks resolved here carry `source_url`, so the downloader grabs that exact
 page instead of running a YouTube search for a match.
 """
 
+import json
 import os
 import re
 import shutil
 import tempfile
 import threading
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -38,12 +40,36 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+_load_lock = threading.Lock()
+_loaded = False
+
+
 def _youtube_dl():
     if YoutubeDL is not None:
         return YoutubeDL
+    load()
     from yt_dlp import YoutubeDL as _YDL
 
     return _YDL
+
+
+def load() -> None:
+    """Import yt-dlp and its plugins, once.
+
+    It takes a second or two, and its plugin loader is not built for two
+    threads arriving together: an album's first four songs used to register
+    every plugin four times over. Called early in the background so the first
+    song does not wait for it, and again from here in case it does."""
+    global _loaded
+    if _loaded:
+        return
+    with _load_lock:
+        if not _loaded:
+            from yt_dlp import YoutubeDL as _YDL
+
+            with _YDL({"quiet": True, "no_warnings": True}) as ydl:
+                ydl.get_info_extractor("Youtube")
+            _loaded = True
 
 
 def extract_cookies_from_browser(browser: str, logger=None):
@@ -171,6 +197,7 @@ def set_cookies_from_browser(name: str) -> str:
     _cookies_from_browser = cleaned
     with _cookie_lock:
         _cookie_checks.pop(cleaned, None)
+    note_success()  # new cookies deserve a fresh try, not the old verdict
     return cleaned
 
 
@@ -326,13 +353,134 @@ def run(opts: dict, action):
     return result
 
 
+# YouTube's answer to an address it doesn't trust. It arrives at the playability
+# check, before a PO token is asked for and before a challenge exists to solve,
+# so neither the provider nor the solver above ever gets a turn.
+_REFUSAL_RE = re.compile(
+    r"Sign in to confirm you.{0,3}re not a bot|LOGIN_REQUIRED|The page needs to be reloaded",
+    re.IGNORECASE,
+)
+
+# It is the address that is refused, not the video, and it stays refused for a
+# while. Asking again for every song of an album costs ten seconds a song and
+# makes the address look worse, so one refusal rests YouTube for this long.
+_REST_SECONDS = 15 * 60
+_rest_until = 0.0
+_rest_proxy_gen = -1
+
+
+def is_refusal(exc: BaseException | str) -> bool:
+    return _REFUSAL_RE.search(str(exc)) is not None
+
+
+def note_refusal() -> None:
+    global _rest_until, _rest_proxy_gen
+    _rest_until = time.monotonic() + _REST_SECONDS
+    _rest_proxy_gen = net.proxy_generation()
+
+
+def note_success() -> None:
+    global _rest_until
+    _rest_until = 0.0
+
+
+def youtube_blocked() -> bool:
+    """Whether YouTube refused this machine recently enough to skip it.
+
+    A different proxy is a different address, so changing it ends the rest."""
+    return time.monotonic() < _rest_until and _rest_proxy_gen == net.proxy_generation()
+
+
+# An ordinary music video. Not a famous one: YouTube lets a few of those
+# through to addresses it refuses everything else, and the answer has to stand
+# for the songs people actually ask for.
+_PROBE_VIDEO = "CCHdMIEGaaM"
+_PROBE_CLIENT = {
+    "clientName": "ANDROID_VR",
+    "clientVersion": "1.65.10",
+    "androidSdkVersion": 32,
+    "deviceMake": "Oculus",
+    "deviceModel": "Quest 3",
+    "osName": "Android",
+    "osVersion": "12L",
+    "hl": "en",
+}
+_PROBE_SECONDS = 30 * 60
+_probe_lock = threading.Lock()
+_probed: tuple[float, int] | None = None
+
+
+def _playability() -> str:
+    """What YouTube says about playing one song from here: "OK", or why not."""
+    request = urllib.request.Request(
+        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+        data=json.dumps({"context": {"client": _PROBE_CLIENT}, "videoId": _PROBE_VIDEO}).encode(),
+        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+    )
+    with urllib.request.urlopen(request, timeout=8) as answer:
+        status = json.loads(answer.read()).get("playabilityStatus") or {}
+    return f"{status.get('status', '')} {status.get('reason', '')}".strip()
+
+
+def has_cookies() -> bool:
+    if COOKIEFILE_LIVE:
+        return True
+    status = browser_cookie_status()
+    return bool(status and status["ok"] and status["signed_in"])
+
+
+def probe() -> bool:
+    """Ask YouTube whether it serves this address, and rest it if it doesn't.
+
+    One request, under a second. Finding out by downloading takes yt-dlp a
+    search, several clients and their retries: fifteen seconds, paid by the
+    first song of the day. Signed-in cookies get past the refusal, so with
+    those in place there is nothing to ask, and a PO-token provider earns
+    answers this bare request would not get. Returns whether YouTube is usable.
+    """
+    global _probed
+    if POT_PROVIDER_URL or has_cookies():
+        return not youtube_blocked()
+    with _probe_lock:
+        if youtube_blocked():
+            return False
+        now, gen = time.monotonic(), net.proxy_generation()
+        if _probed and now - _probed[0] < _PROBE_SECONDS and _probed[1] == gen:
+            return True
+        try:
+            answer = _playability()
+        except (OSError, ValueError):
+            return True  # no answer is not a refusal; let the real thing decide
+        if is_refusal(answer):
+            note_refusal()
+            return False
+        _probed = (now, gen)
+        return True
+
+
+def check_access() -> None:
+    """For the settings page's connection test. Raises when YouTube can be
+    reached and still would not play a song, which a plain ping cannot see."""
+    answer = _playability()
+    if is_refusal(answer):
+        if has_cookies():
+            return
+        note_refusal()
+        raise PermissionError(bot_check_message())
+    note_success()
+
+
+def youtube_disabled() -> bool:
+    return os.getenv("UNSTREAM_YOUTUBE_DISABLED", "").lower() in ("1", "true", "yes")
+
+
 def is_desktop() -> bool:
     return os.getenv("UNSTREAM_DESKTOP", "").lower() in ("1", "true", "yes")
 
 
 def base_opts(*, include_cookies: bool = True, **extra) -> dict:
     """Options every yt-dlp call in the project shares."""
-    opts = {"quiet": True, "no_warnings": True, **extra}
+    opts = {"quiet": True, "no_warnings": True, "noprogress": True, **extra}
     if REMOTE_COMPONENTS:
         opts["remote_components"] = REMOTE_COMPONENTS.split(",")
     # yt-dlp only auto-enables deno as its JS runtime; bun and node exist but
@@ -379,7 +527,7 @@ def bot_check_message() -> str:
             "YouTube asked for a sign-in to confirm this download is not a bot, "
             "so the audio could not be fetched. Open Settings → Browser cookies "
             "and pick the browser you are signed into YouTube in (Firefox reads "
-            "most reliably), then try again."
+            "most reliably), or switch your VPN to another location, then try again."
         )
     return (
         "YouTube asked this server to sign in to confirm it is not a bot, so the "
@@ -408,8 +556,8 @@ def status() -> dict:
         # nowhere to put a writable copy, and the cookie is being ignored
         # rather than crashing every extraction on the way out.
         "cookiefile_live": COOKIEFILE_LIVE or None,
-        "youtube_disabled": os.getenv("UNSTREAM_YOUTUBE_DISABLED", "").lower()
-        in ("1", "true", "yes"),
+        "youtube_disabled": youtube_disabled(),
+        "youtube_resting": youtube_blocked(),
     }
 
 
@@ -474,7 +622,6 @@ def is_supported_url(url: str) -> bool:
 
 
 def _extract(url_or_query: str, *, flat: bool = True, include_cookies: bool = True) -> dict:
-    from yt_dlp import YoutubeDL
     from yt_dlp.utils import DownloadError as YtdlpError
 
     opts = base_opts(
@@ -485,7 +632,7 @@ def _extract(url_or_query: str, *, flat: bool = True, include_cookies: bool = Tr
         socket_timeout=15,
     )
     try:
-        with YoutubeDL(opts) as ydl:
+        with _youtube_dl()(opts) as ydl:
             info = ydl.extract_info(url_or_query, download=False)
     except YtdlpError as exc:
         raise ProviderError(f"Could not read that page: {exc}") from exc
@@ -608,6 +755,12 @@ def resolve(url: str) -> Collection:
     )
 
 
+def search_entries(query: str, limit: int = 8) -> list[dict]:
+    """Raw YouTube hits for a song: title, channel, duration, url."""
+    info = _extract(f"ytsearch{limit}:{query}", include_cookies=False)
+    return [e for e in (info.get("entries") or []) if e]
+
+
 def _search(
     prefix: str, source: str, query: str, limit: int, offset: int = 0
 ) -> list[SearchResult]:
@@ -637,6 +790,7 @@ def _search(
                 cover_url=_thumbnail(entry),
                 url=_entry_url(entry),
                 source=source,
+                duration_ms=int(float(duration or 0) * 1000),
             )
         )
     return results

@@ -103,7 +103,7 @@ function LyricRoll({ lines, onSeek }: { lines: LyricLine[]; onSeek: (t: number) 
                 onSeek(line.t)
               }}
               className={clsx(
-                'group w-full origin-center md:origin-start rounded-2xl px-4 py-2.5 text-center md:text-start font-display text-[22px] sm:text-[27px] lg:text-[31px] leading-[1.38] transition-[transform,opacity,color,filter,background-color] duration-300 ease-out will-change-transform hover:bg-fg/[0.045] hover:blur-0 hover:opacity-100',
+                'group w-full origin-center md:origin-start rounded-btn px-4 py-2.5 text-center md:text-start font-display text-[22px] sm:text-[27px] lg:text-[31px] leading-[1.38] transition-[transform,opacity,color,filter,background-color] duration-300 ease-out will-change-transform hover:bg-fg/[0.045] hover:blur-0 hover:opacity-100',
                 faNumerals(line.text),
                 isActive
                   ? 'scale-[1.03] font-bold text-ink-100 opacity-100 blur-0'
@@ -269,7 +269,7 @@ export function KaraokeView({ onClose }: { onClose: () => void }) {
             <p
               data-tauri-drag-region
               className={clsx(
-                'truncate font-display text-[14px] font-bold leading-tight text-ink-100',
+                'truncate font-display text-body font-bold leading-tight text-ink-100',
                 faNumerals(current.title),
               )}
               dir="auto"
@@ -279,7 +279,7 @@ export function KaraokeView({ onClose }: { onClose: () => void }) {
             <p
               data-tauri-drag-region
               className={clsx(
-                'mt-0.5 truncate text-[11px] leading-tight text-ink-300',
+                'mt-0.5 truncate text-micro leading-tight text-ink-300',
                 faNumerals(current.artist || m.player.unknownArtist),
               )}
               dir="auto"
@@ -336,13 +336,13 @@ export function KaraokeView({ onClose }: { onClose: () => void }) {
                     y: 0,
                   }}
                   transition={reduced ? { duration: 0.18 } : SPRING_GENTLE}
-                  className="relative z-10 size-full overflow-hidden rounded-[22px] shadow-[0_28px_70px_rgba(0,0,0,0.65)] ring-1 ring-fg/10"
+                  className="relative z-10 size-full overflow-hidden rounded-panel shadow-[0_28px_70px_rgba(0,0,0,0.65)] ring-1 ring-fg/10"
                 >
                   <Artwork
                     src={current.coverUrl}
                     hasCover={current.hasCover ?? Boolean(current.coverUrl)}
                     className="size-full"
-                    rounded="rounded-[22px]"
+                    rounded="rounded-panel"
                     iconClassName="size-16"
                   />
                 </motion.div>
@@ -471,14 +471,14 @@ export function KaraokeView({ onClose }: { onClose: () => void }) {
             )}
 
             {data?.source && (
-              <p className="hidden shrink-0 items-center gap-1.5 px-8 pb-2 text-[11px] text-ink-400 md:flex">
+              <p className="hidden shrink-0 items-center gap-1.5 px-8 pb-2 text-micro text-ink-400 md:flex">
                 {offline ? (
                   <>
                     <HardDrive className="size-3" />
                     {m.player.lyricsOnDisk}
                   </>
                 ) : (
-                  <span className="rounded-md border border-fg/10 px-1.5 py-0.5 font-semibold uppercase tracking-wider">
+                  <span className="rounded-ctl border border-fg/10 px-1.5 py-0.5 font-semibold uppercase tracking-wider">
                     {data.source}
                   </span>
                 )}
@@ -505,14 +505,14 @@ export function KaraokeView({ onClose }: { onClose: () => void }) {
               onCycleRepeat={cycleRepeat}
             />
             {data?.source && (
-              <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[10px] text-ink-500">
+              <p className="mt-2.5 flex items-center justify-center gap-1.5 text-micro text-ink-500">
                 {offline ? (
                   <>
                     <HardDrive className="size-3" />
                     {m.player.lyricsOnDisk}
                   </>
                 ) : (
-                  <span className="rounded-md border border-fg/10 px-1.5 py-0.5 font-semibold uppercase tracking-wider">
+                  <span className="rounded-ctl border border-fg/10 px-1.5 py-0.5 font-semibold uppercase tracking-wider">
                     {data.source}
                   </span>
                 )}
@@ -578,7 +578,7 @@ function StageTransport({
             background: `linear-gradient(to right, var(--signal, var(--color-lime-flash)) ${progress * 100}%, color-mix(in oklab, var(--color-fg) 14%, transparent) ${progress * 100}%)`,
           }}
         />
-        <div className="flex items-center justify-between text-[11px] tabular-nums text-ink-400">
+        <div className="flex items-center justify-between text-micro tabular-nums text-ink-400">
           <span>{clock(time, m)}</span>
           <span>{clock(max, m)}</span>
         </div>

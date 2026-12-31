@@ -162,6 +162,22 @@ function storedSession(): Session | null {
   )
 }
 
+/** Whether this webview plays an HLS playlist by itself. Where it does, a
+ *  streamed song starts on its first ten seconds; where it doesn't, the
+ *  backend joins the pieces and it starts when the last one is in. */
+const playsHls = (() => {
+  try {
+    return new Audio().canPlayType('application/vnd.apple.mpegurl') !== ''
+  } catch {
+    return false
+  }
+})()
+
+/** Added when the song is loaded rather than kept in `item.url`, which
+ *  outlives the session and the webview it was made in. */
+const playable = (item: QueueItem, hls = playsHls): string =>
+  item.online && hls ? `${item.url}&hls=1` : item.url
+
 const identity = (length: number) => Array.from({ length }, (_, i) => i)
 
 /** Where `items` land in the queue array when spliced in at `at`, and the
@@ -307,7 +323,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       stopPreview()
       setLoading(true)
     }
-    el.src = item.url
+    el.src = playable(item)
     if (autoplay) void el.play().catch(() => setLoading(false))
   }, [])
 
@@ -368,6 +384,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     })
     el.addEventListener('waiting', () => setLoading(true))
     el.addEventListener('error', () => {
+      const item = queueRef.current[indexRef.current]
+      if (item?.online && el.src.endsWith('&hls=1')) {
+        // This webview said it could play the playlist and then couldn't.
+        // The same song as one file starts later and always works.
+        pendingSeekRef.current = el.currentTime || null
+        el.src = playable(item, false)
+        void el.play().catch(() => {})
+        return
+      }
       // A file deleted or renamed under us. Say so rather than looking
       // stuck, and don't march through the rest of the queue failing.
       setPlaying(false)

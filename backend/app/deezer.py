@@ -14,7 +14,7 @@ from urllib.error import URLError
 from urllib.parse import urlencode
 
 from . import net
-from .models import Collection, ProviderError, SearchResult, Track
+from .models import Collection, ProviderError, SearchResult, Track, popularity
 
 _API = "https://api.deezer.com"
 _URL_RE = re.compile(
@@ -30,9 +30,12 @@ def _get(path: str, **params) -> dict:
     url = f"{_API}{path}"
     if params:
         url += "?" + urlencode(params)
+    return _get_url(url)
+
+
+def _get_url(url: str) -> dict:
     try:
-        raw = net.fetch_bytes(url, timeout=15)
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(net.fetch_steady(url, hedge_after=2.0, attempts=3).decode("utf-8"))
     except URLError as exc:
         raise ProviderError(f"Could not reach Deezer: {exc.reason}") from exc
     except OSError as exc:
@@ -54,6 +57,9 @@ def _track_result(item: dict) -> SearchResult:
         name=item.get("title", ""),
         subtitle=(item.get("artist") or {}).get("name", ""),
         cover_url=(item.get("album") or {}).get("cover_medium"),
+        popularity=min(1.0, (item.get("rank") or 0) / 1_000_000),
+        duration_ms=int(item.get("duration") or 0) * 1000,
+        album=(item.get("album") or {}).get("title", ""),
     )
 
 
@@ -81,6 +87,7 @@ def _artist_result(item: dict) -> SearchResult:
         name=item.get("name", ""),
         subtitle=f"{count} releases" if count else "Artist",
         cover_url=item.get("picture_medium"),
+        popularity=popularity(item.get("nb_fan"), 5_000_000),
     )
 
 
@@ -128,12 +135,20 @@ def search(query: str, page: int = 0) -> list[SearchResult]:
             limit=PAGE_QUOTA["playlist"], index=index("playlist"),
         )
 
-    results: list[SearchResult] = []
-    results += [_track_result(i) for i in tracks.result().get("data") or []]
-    results += [_album_result(i) for i in albums.result().get("data") or []]
-    results += [_artist_result(i) for i in artists.result().get("data") or []]
-    results += [_playlist_result(i) for i in playlists.result().get("data") or []]
-    return results
+    # One of the four failing costs its own section, not the whole search.
+    if errors := [e for f in (tracks, albums, artists, playlists) if (e := f.exception())]:
+        if len(errors) == 4:
+            raise errors[0]
+
+    def rows(future) -> list[dict]:
+        return [] if future.exception() else future.result().get("data") or []
+
+    return [
+        *(_track_result(i) for i in rows(tracks)),
+        *(_album_result(i) for i in rows(albums)),
+        *(_artist_result(i) for i in rows(artists)),
+        *(_playlist_result(i) for i in rows(playlists)),
+    ]
 
 
 def artist(artist_id: str) -> dict:
@@ -153,7 +168,7 @@ def artist(artist_id: str) -> dict:
     items = list(page.get("data") or [])
     next_url = page.get("next")
     while next_url:
-        page = json.loads(urlopen(Request(next_url), timeout=15).read().decode())
+        page = _get_url(next_url)
         items.extend(page.get("data") or [])
         next_url = page.get("next")
     items.sort(key=lambda i: i.get("release_date") or "", reverse=True)
@@ -225,7 +240,7 @@ def resolve(url: str) -> Collection:
     items = list(tracks_page.get("data") or [])
     next_url = tracks_page.get("next")
     while next_url:
-        page = json.loads(urlopen(Request(next_url), timeout=15).read().decode())
+        page = _get_url(next_url)
         items.extend(page.get("data") or [])
         next_url = page.get("next")
     tracks = [_track_from_api(item, cover_url=cover) for item in items]

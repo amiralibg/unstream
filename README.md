@@ -90,8 +90,8 @@ Streaming services are DRM-protected, so nothing is downloaded from them directl
 
    Search fans out to four of these in parallel and merges the results, deduped by name + artist. There is deliberately no Spotify Web API integration — since 2025 it requires the app owner to hold an active Premium subscription, and this project stays free and keyless.
 
-2. **yt-dlp** finds the audio: tracks already pointing at a YouTube/SoundCloud page download directly; everything else is searched (`ytsearch8:` on "artists - title") picking the result whose duration is closest to the catalog's, which rejects live versions and hour-long mixes. Retries exclude broken uploads, and the last attempt searches SoundCloud instead of YouTube.
-3. The best audio stream is downloaded at the **quality** you picked — **ffmpeg** encodes mp3 at 128, 192 (default) or 320 kbps. **Original** skips the encode and keeps the upload's own stream — copy-codec remuxed into a pure audio file (opus out of webm, m4a out of a combined mp4) so it can carry tags and never arrives as a music video — best fidelity, since re-encoding an already-lossy source can only lose more.
+2. The audio is found on **YouTube** (through yt-dlp) or **SoundCloud** (through its web API). Tracks already pointing at a page there use it; everything else is searched, and every result is scored on title, artist and length. Covers, remixes, live versions and previews are refused rather than guessed at, the ones that fit are tried in order, and a file much shorter than the catalog says is thrown away.
+3. The best audio stream is downloaded at the **quality** you picked — **ffmpeg** encodes mp3 at 128, 192 or 320 kbps. **Original**, the default, skips the encode and keeps the upload's own stream — copy-codec remuxed into a pure audio file (opus out of webm, m4a out of a combined mp4) so it can carry tags and never arrives as a music video — best fidelity, since re-encoding an already-lossy source can only lose more.
 4. **mutagen** embeds tags and cover art (and lyrics, when the user wants them and a source has them), as ID3, MP4 atoms or Vorbis comments depending on what came out.
 
 ```
@@ -100,8 +100,10 @@ frontend (Vite + React + Tailwind)  ──proxy /api──▶  backend (FastAPI)
                                                       ├─ deezer.py      search, artists, Deezer URLs
                                                       ├─ itunes.py      search, Apple Music URLs
                                                       ├─ ytdlp.py       YouTube/SoundCloud URLs + search
+                                                      ├─ search.py      all of them at once, ranked, as they answer
+                                                      ├─ sources.py     which uploads really are this song
                                                       ├─ lyrics.py      lyrics, 3 sources, cached in SQLite
-                                                      ├─ downloader.py  find audio → encode → tags
+                                                      ├─ downloader.py  fetch → check length → encode → tags
                                                       └─ jobs.py        thread pool + progress + sweeper
 ```
 

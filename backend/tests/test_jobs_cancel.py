@@ -11,7 +11,7 @@ import threading
 
 import pytest
 
-from app import downloader, jobs
+from app import downloader, jobs, sources
 from app.models import Track
 
 
@@ -120,30 +120,29 @@ def test_a_queued_track_never_starts_after_a_cancel(job, monkeypatch):
 
 
 def test_a_cancel_stops_the_retries_instead_of_feeding_them(monkeypatch, tmp_path):
-    """A failed attempt normally means "try another upload", four times over.
+    """A failed attempt normally means "try the next upload".
 
-    Stubbed at `search_source`, which is where an attempt begins — one call
-    means one attempt was started. Pressing stop while a track is retrying
-    must not be the thing that starts the next three.
+    Pressing stop while one is failing must not be the thing that starts the
+    next three.
     """
     attempts = []
+    fetched = 0
     stopped = threading.Event()
 
-    def search(*args, **kwargs):
-        attempts.append(1)
-        return "https://example.invalid/watch?v=1"
+    def candidates(*args, **kwargs):
+        for n in range(4):
+            attempts.append(1)
+            yield sources.Candidate(f"https://example.invalid/watch?v={n}")
 
     def download_audio(url, dest, on_progress=None, quality="192", should_cancel=None):
+        nonlocal fetched
+        fetched += 1
         stopped.set()  # someone presses stop while this attempt is failing
         raise downloader.DownloadError("403 Forbidden")
 
-    monkeypatch.setattr(downloader, "search_source", search)
+    monkeypatch.setattr(sources, "candidates", candidates)
     monkeypatch.setattr(downloader, "download_audio", download_audio)
     monkeypatch.setattr(downloader.shutil, "which", lambda name: "/usr/bin/ffmpeg")
-    # The backoff between attempts is deliberately unhurried — a cancelled
-    # worker waits it out before noticing, which costs nobody anything but a
-    # test's runtime, since the job's own status flipped on the request.
-    monkeypatch.setattr(downloader.time, "sleep", lambda seconds: None)
 
     with pytest.raises(downloader.Cancelled):
         downloader.download_track(
@@ -153,7 +152,8 @@ def test_a_cancel_stops_the_retries_instead_of_feeding_them(monkeypatch, tmp_pat
             should_cancel=stopped.is_set,
         )
 
-    assert len(attempts) == 1  # not four, and not a DownloadError either
+    assert len(attempts) <= 2  # the next may be named, but never fetched
+    assert fetched == 1
 
 
 def test_a_cancelled_download_leaves_no_partial_files(monkeypatch, tmp_path):
@@ -170,7 +170,9 @@ def test_a_cancelled_download_leaves_no_partial_files(monkeypatch, tmp_path):
         partial.write_bytes(b"\0" * 32)  # yt-dlp got some of the way in
         raise downloader.Cancelled()
 
-    monkeypatch.setattr(downloader, "search_source", lambda *a, **k: "https://x.invalid/1")
+    monkeypatch.setattr(
+        sources, "candidates", lambda *a, **k: iter([sources.Candidate("https://x.invalid/1")])
+    )
     monkeypatch.setattr(downloader, "download_audio", download_audio)
     monkeypatch.setattr(downloader.shutil, "which", lambda name: "/usr/bin/ffmpeg")
 

@@ -37,13 +37,7 @@ import { BrandEmblem } from './BrandEmblem'
 import { LanguagePicker } from './LanguagePicker'
 import { PalettePicker } from './PalettePicker'
 import { ThemePicker } from './ThemePicker'
-import {
-  AcousticBurst,
-  BpmTapper,
-  StudioModePill,
-  TiltSpotlightCard,
-  useSecretCode,
-} from './WebEasterEggs'
+import { AcousticBurst, StudioModePill, TiltSpotlightCard, useSecretCode } from './WebEasterEggs'
 
 const MAC_QUARANTINE_CMD = 'sudo xattr -cr /Applications/Unstream.app'
 const MAC_RESIGN_CMD = 'sudo codesign --force --deep --sign - /Applications/Unstream.app'
@@ -102,7 +96,7 @@ const OS_ICONS = { mac: AppleIcon, windows: WindowsIcon, linux: LinuxIcon } as c
 function CommandBlock({ command, caption }: { command: string; caption: string }) {
   const t = useMessages().download
   return (
-    <div className="overflow-hidden rounded-[18px] border border-fg/[0.09] bg-ink-950/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+    <div className="overflow-hidden rounded-panel border border-fg/[0.09] bg-ink-950/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
       <div className="flex items-center justify-between gap-3 border-b border-fg/[0.07] px-4 py-2">
         <span className="text-micro text-ink-400">{caption}</span>
         <CopyButton text={command} label={t.copy} copiedLabel={t.copied} />
@@ -191,7 +185,7 @@ function FirstLaunchGuide({ initialOs }: { initialOs: OS }) {
         </div>
       </div>
 
-      <div className={clsx('mt-6 overflow-hidden rounded-[24px] p-5 sm:p-6', SURFACE_CARD)}>
+      <div className={clsx('mt-6 overflow-hidden rounded-panel p-5 sm:p-6', SURFACE_CARD)}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.ol
             key={os}
@@ -258,7 +252,7 @@ function Troubleshooting() {
       <p className="mt-2 text-mini text-ink-300">{t.faqSubtitle}</p>
       <div
         className={clsx(
-          'mt-6 divide-y divide-fg/[0.07] overflow-hidden rounded-[24px]',
+          'mt-6 divide-y divide-fg/[0.07] overflow-hidden rounded-panel',
           SURFACE_CARD,
         )}
       >
@@ -364,7 +358,7 @@ function DesktopAppShowcase({ studioMode }: { studioMode: boolean }) {
 
       <TiltSpotlightCard
         maxTilt={1.5}
-        className="overflow-hidden rounded-[24px] border border-fg/[0.11] bg-shell shadow-[0_24px_70px_color-mix(in_oklab,var(--color-shade)_42%,transparent),inset_0_1px_0_rgba(255,255,255,0.07)]"
+        className="overflow-hidden rounded-panel border border-fg/[0.11] bg-shell shadow-[0_24px_70px_color-mix(in_oklab,var(--color-shade)_42%,transparent),inset_0_1px_0_rgba(255,255,255,0.07)]"
       >
         {/* Titlebar — matches DesktopTitleBar with lowered macOS dots */}
         <div dir="ltr" className="flex h-11 items-center justify-between px-4">
@@ -458,7 +452,7 @@ function DesktopAppShowcase({ studioMode }: { studioMode: boolean }) {
 
             <div
               dir="ltr"
-              className="mt-4 rounded-[14px] border border-fg/[0.07] bg-fg/[0.03] px-2.5 py-2 text-[10px] text-ink-400"
+              className="mt-4 rounded-btn border border-fg/[0.07] bg-fg/[0.03] px-2.5 py-2 text-[10px] text-ink-400"
             >
               <div className="flex items-center gap-1.5 text-ink-200">
                 <HardDrive
@@ -472,7 +466,7 @@ function DesktopAppShowcase({ studioMode }: { studioMode: boolean }) {
           </aside>
 
           {/* Rounded #0d0d0d Main Desktop Content Card */}
-          <div className="relative min-w-0 flex-1 overflow-hidden rounded-[18px] border border-fg/[0.07] bg-ink-900/95 p-4 sm:p-5">
+          <div className="relative min-w-0 flex-1 overflow-hidden rounded-panel border border-fg/[0.07] bg-ink-900/95 p-4 sm:p-5">
             {/* Mobile view switcher pills inside showcase */}
             <div className="mb-3 flex items-center gap-1 rounded-full border border-fg/[0.08] bg-fg/[0.04] p-1 sm:hidden">
               {navItems.map((item) => {
@@ -556,7 +550,7 @@ function DesktopAppShowcase({ studioMode }: { studioMode: boolean }) {
                         <div
                           key={pick.title}
                           dir="ltr"
-                          className="group/pick flex items-center justify-between gap-3 rounded-[16px] border border-fg/[0.08] bg-fg/[0.03] p-3.5 transition hover:border-fg/[0.15] hover:bg-fg/[0.045]"
+                          className="group/pick flex items-center justify-between gap-3 rounded-btn border border-fg/[0.08] bg-fg/[0.03] p-3.5 transition hover:border-fg/[0.15] hover:bg-fg/[0.045]"
                         >
                           <div className="min-w-0">
                             <p className="text-[10px] text-ink-400">{pick.meta}</p>
@@ -572,7 +566,7 @@ function DesktopAppShowcase({ studioMode }: { studioMode: boolean }) {
                             />
                             <span
                               style={{ background: pick.sleeve }}
-                              className="relative z-10 grid size-14 place-items-center rounded-[11px] border border-white/12 shadow-md"
+                              className="relative z-10 grid size-14 place-items-center rounded-btn border border-white/12 shadow-md"
                             >
                               <span
                                 className="grid size-6 place-items-center rounded-full border"
@@ -633,13 +627,13 @@ function DesktopAppShowcase({ studioMode }: { studioMode: boolean }) {
                         <div
                           key={alb.title}
                           className={clsx(
-                            'rounded-[12px] border border-fg/[0.07] bg-fg/[0.025] p-2 transition hover:border-fg/[0.15]',
+                            'rounded-btn border border-fg/[0.07] bg-fg/[0.025] p-2 transition hover:border-fg/[0.15]',
                             i >= 3 && 'hidden sm:block',
                           )}
                         >
                           <div
                             style={{ background: alb.bg }}
-                            className="relative flex aspect-square flex-col justify-between overflow-hidden rounded-[8px] border border-white/[0.08] p-2"
+                            className="relative flex aspect-square flex-col justify-between overflow-hidden rounded-ctl border border-white/[0.08] p-2"
                           >
                             <span
                               className="size-2 rounded-full"
@@ -677,7 +671,7 @@ function DesktopAppShowcase({ studioMode }: { studioMode: boolean }) {
                             !reduced && playing && 'animate-[spin_8s_linear_infinite]',
                           )}
                         />
-                        <div className="relative z-10 grid size-full place-items-center rounded-[18px] border border-fg/[0.12] bg-ink-950 shadow-xl">
+                        <div className="relative z-10 grid size-full place-items-center rounded-panel border border-fg/[0.12] bg-ink-950 shadow-xl">
                           <Music
                             className="size-9"
                             style={{ color: 'var(--signal, var(--color-lime-flash))' }}
@@ -720,7 +714,7 @@ function DesktopAppShowcase({ studioMode }: { studioMode: boolean }) {
                                 transform: active ? 'scale(1.02)' : 'scale(1)',
                               }}
                               className={clsx(
-                                'cursor-pointer rounded-[10px] px-2.5 py-1 text-mini transition-all duration-300',
+                                'cursor-pointer rounded-ctl px-2.5 py-1 text-mini transition-all duration-300',
                                 active
                                   ? 'bg-fg/[0.06] font-bold text-ink-100'
                                   : 'font-medium text-ink-400 hover:opacity-80',
@@ -742,7 +736,7 @@ function DesktopAppShowcase({ studioMode }: { studioMode: boolean }) {
                     animate={{ opacity: 1, y: 0 }}
                     exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
                     transition={{ duration: 0.2, ease: EASE_OUT }}
-                    className="relative h-[245px] overflow-hidden rounded-[14px] border border-fg/[0.07] bg-ink-950/60"
+                    className="relative h-[245px] overflow-hidden rounded-btn border border-fg/[0.07] bg-ink-950/60"
                   >
                     <svg
                       viewBox="0 0 100 100"
@@ -936,7 +930,7 @@ function Shell() {
   }, [studioMode, m.easter.studioOff, m.easter.studioUnlocked, push])
 
   const handleSecret = useCallback(
-    (source: 'konami' | 'word') => {
+    (source: 'konami' | 'word' | 'tape') => {
       setStudioMode(true)
       setBurstId((n) => n + 1)
       push(source === 'konami' ? m.easter.konamiUnlocked : m.easter.studioUnlocked, 'success')
@@ -1232,7 +1226,7 @@ function Shell() {
               <a
                 href="/"
                 aria-label={m.app.home}
-                className="font-display text-[16px] font-semibold tracking-tight text-ink-100 transition hover:text-ink-200"
+                className="font-display text-body font-semibold tracking-tight text-ink-100 transition hover:text-ink-200"
               >
                 {m.app.name}
               </a>
@@ -1316,7 +1310,7 @@ function Shell() {
           {loading && !release ? (
             <div
               className={clsx(
-                'mx-auto mt-8 max-w-xl animate-pulse space-y-4 rounded-[26px] p-8',
+                'mx-auto mt-8 max-w-xl animate-pulse space-y-4 rounded-panel p-8',
                 SURFACE_CARD,
               )}
               aria-hidden="true"
@@ -1326,7 +1320,7 @@ function Shell() {
               <div className="mx-auto h-4 w-32 rounded-full bg-fg/[0.06]" />
             </div>
           ) : failed && !release ? (
-            <div className="mx-auto mt-8 max-w-xl animate-fade-up rounded-[24px] border border-danger/25 bg-danger/10 p-6 text-center">
+            <div className="mx-auto mt-8 max-w-xl animate-fade-up rounded-panel border border-danger/25 bg-danger/10 p-6 text-center">
               <p className="text-mini text-ink-100">{t.failed}</p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 <button
@@ -1353,12 +1347,12 @@ function Shell() {
             >
               <TiltSpotlightCard
                 maxTilt={1.4}
-                className={clsx('overflow-hidden rounded-[24px] p-6 sm:p-7', SURFACE_CARD)}
+                className={clsx('overflow-hidden rounded-panel p-6 sm:p-7', SURFACE_CARD)}
               >
                 {/* Platform detection header */}
                 <div className="flex items-center justify-between gap-3 border-b border-fg/[0.08] pb-5">
                   <div className="flex items-center gap-3">
-                    <span className="grid size-11 shrink-0 place-items-center rounded-[14px] border border-fg/[0.12] bg-fg/[0.05] text-ink-100">
+                    <span className="grid size-11 shrink-0 place-items-center rounded-btn border border-fg/[0.12] bg-fg/[0.05] text-ink-100">
                       <PrimaryIcon className="size-5" />
                     </span>
                     <div>
@@ -1398,7 +1392,7 @@ function Shell() {
                           ? t.downloadFor(activeVariant.file)
                           : t.downloadForPlatform(detectedOsName)
                       }
-                      className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-[20px] bg-lime-flash px-5 py-4 font-bold text-lime-ink shadow-lg transition duration-200 hover:bg-lime-soft active:scale-[0.985]"
+                      className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-panel bg-lime-flash px-5 py-4 font-bold text-lime-ink shadow-lg transition duration-200 hover:bg-lime-soft active:scale-[0.985]"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-black/10 transition-transform duration-200 group-hover:translate-y-0.5">
@@ -1430,7 +1424,7 @@ function Shell() {
                       href={RELEASES_URL}
                       target="_blank"
                       rel="noreferrer"
-                      className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-[20px] border border-fg/[0.12] bg-fg/[0.06] px-5 py-4 font-bold text-ink-100 transition duration-200 hover:border-fg/[0.22] hover:bg-fg/[0.1] active:scale-[0.985]"
+                      className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-panel border border-fg/[0.12] bg-fg/[0.06] px-5 py-4 font-bold text-ink-100 transition duration-200 hover:border-fg/[0.22] hover:bg-fg/[0.1] active:scale-[0.985]"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-fg/[0.08] text-ink-200">
@@ -1463,7 +1457,7 @@ function Shell() {
                             type="button"
                             onClick={() => setSelectedVariant(variant.id)}
                             className={clsx(
-                              'relative flex flex-col items-start rounded-[14px] border p-2.5 text-start text-mini transition',
+                              'relative flex flex-col items-start rounded-btn border p-2.5 text-start text-mini transition',
                               isSelected
                                 ? 'border-fg/[0.22] bg-fg/[0.09] text-ink-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
                                 : 'border-fg/[0.07] bg-fg/[0.025] text-ink-300 hover:border-fg/[0.14] hover:bg-fg/[0.05] hover:text-ink-100',
@@ -1516,11 +1510,11 @@ function Shell() {
                     key={feat.title}
                     maxTilt={1.4}
                     className={clsx(
-                      'rounded-[22px] p-5 transition-colors hover:border-fg/[0.15]',
+                      'rounded-panel p-5 transition-colors hover:border-fg/[0.15]',
                       SURFACE_CARD,
                     )}
                   >
-                    <span className="mb-3.5 grid size-10 place-items-center rounded-[13px] border border-fg/[0.09] bg-fg/[0.04] text-ink-100">
+                    <span className="mb-3.5 grid size-10 place-items-center rounded-btn border border-fg/[0.09] bg-fg/[0.04] text-ink-100">
                       <Icon
                         className="size-4.5"
                         style={{ color: 'var(--signal, var(--color-lime-flash))' }}
@@ -1553,14 +1547,14 @@ function Shell() {
                     <div
                       key={platform.id}
                       className={clsx(
-                        'flex flex-col rounded-[22px] p-5 transition',
+                        'flex flex-col rounded-panel p-5 transition',
                         SURFACE_CARD,
                         isCurrentOs ? 'border-fg/[0.18]' : 'hover:border-fg/[0.14]',
                       )}
                     >
                       <div className="flex items-center justify-between border-b border-fg/[0.08] pb-4">
                         <div className="flex items-center gap-2.5">
-                          <span className="grid size-9 place-items-center rounded-[12px] border border-fg/[0.1] bg-fg/[0.05] text-ink-100">
+                          <span className="grid size-9 place-items-center rounded-btn border border-fg/[0.1] bg-fg/[0.05] text-ink-100">
                             <PlatformIcon className="size-4.5" />
                           </span>
                           <span className="text-body font-bold text-ink-100">{platform.name}</span>
@@ -1703,8 +1697,6 @@ function Shell() {
                 Contributors
               </a>
             </div>
-
-            <BpmTapper />
           </div>
         </footer>
       </div>

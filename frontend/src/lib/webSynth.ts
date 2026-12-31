@@ -104,3 +104,47 @@ export function playVinylTick(pitchUp = true) {
   osc.start(now)
   osc.stop(now + 0.095)
 }
+
+/** A needle dragged through a groove: noise whose pitch and loudness follow
+ *  the hand. Quiet, and silent the moment the record stops moving. */
+export function startScratch(): { move: (degreesPerSecond: number) => void; stop: () => void } {
+  const ac = audioContext()
+  if (!ac) return { move: () => {}, stop: () => {} }
+  const buffer = ac.createBuffer(1, ac.sampleRate, ac.sampleRate)
+  const data = buffer.getChannelData(0)
+  let last = 0
+  for (let i = 0; i < data.length; i++) {
+    // Pink-ish rather than white: vinyl has a body, static does not.
+    last = last * 0.86 + (Math.random() * 2 - 1) * 0.14
+    data[i] = last * 3
+  }
+  const noise = ac.createBufferSource()
+  noise.buffer = buffer
+  noise.loop = true
+  const tone = ac.createBiquadFilter()
+  tone.type = 'bandpass'
+  tone.Q.value = 2.4
+  tone.frequency.value = 400
+  const gain = ac.createGain()
+  gain.gain.value = 0
+  noise.connect(tone)
+  tone.connect(gain)
+  gain.connect(ac.destination)
+  noise.start()
+  return {
+    move(speed) {
+      const pace = Math.min(1, Math.abs(speed) / 900)
+      const now = ac.currentTime
+      // Forward and back sound different, which is the whole of the trick.
+      const base = speed >= 0 ? 520 : 380
+      tone.frequency.setTargetAtTime(base + pace * 1500, now, 0.015)
+      noise.playbackRate.setTargetAtTime(0.4 + pace * 1.6, now, 0.015)
+      gain.gain.setTargetAtTime(pace * 0.09, now, 0.012)
+    },
+    stop() {
+      const now = ac.currentTime
+      gain.gain.setTargetAtTime(0, now, 0.03)
+      noise.stop(now + 0.25)
+    },
+  }
+}

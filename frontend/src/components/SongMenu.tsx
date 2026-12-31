@@ -173,7 +173,7 @@ export function SongMenu({
                 <div className="my-1.5 h-px bg-fg/[0.06]" />
               </>
             )}
-            <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-semibold text-ink-500">
+            <p className="px-2.5 pb-1 pt-0.5 text-micro font-semibold text-ink-500">
               {m.playlists.addTo}
             </p>
             {naming ? (
@@ -238,7 +238,7 @@ export function SongMenu({
                     >
                       {playlist.name}
                     </span>
-                    <span className="shrink-0 text-[10px] tabular-nums text-ink-500">
+                    <span className="shrink-0 text-micro tabular-nums text-ink-500">
                       {m.app.num(playlist.count)}
                     </span>
                   </button>

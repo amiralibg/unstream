@@ -22,12 +22,13 @@ interface DesktopCommandPaletteProps {
   onSelectTab: (tab: DesktopTab) => void
   onSubmit: (input: string) => void
   recent: RecentSearch[]
+  /** The search on screen, so it can be edited rather than retyped. */
+  initial?: string
 }
 
 interface Action {
   id: string
   label: string
-  category?: string
   icon: typeof Search
   run: () => void
 }
@@ -40,15 +41,17 @@ export function DesktopCommandPalette({
   onSelectTab,
   onSubmit,
   recent,
+  initial = '',
 }: DesktopCommandPaletteProps) {
   const m = useMessages()
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initial)
   const [active, setActive] = useState(0)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLUListElement | null>(null)
 
   useEffect(() => {
     inputRef.current?.focus()
+    inputRef.current?.select()
   }, [])
 
   const trimmed = query.trim()
@@ -63,10 +66,20 @@ export function DesktopCommandPalette({
       list.push({
         id: 'submit',
         label: isLink ? m.palette.openLink : m.palette.searchFor(trimmed),
-        category: isLink ? 'Link' : 'Search',
         icon: isLink ? Link2 : Search,
         run: () => onSubmit(trimmed),
       })
+    }
+
+    if (q.length === 0) {
+      for (const item of recent.slice(0, 5)) {
+        list.push({
+          id: `recent:${item.input}`,
+          label: item.input,
+          icon: item.isLink ? Link2 : Search,
+          run: () => onSubmit(item.input),
+        })
+      }
     }
 
     const nav: { id: string; label: string; icon: typeof Search; tab: DesktopTab }[] = [
@@ -87,7 +100,6 @@ export function DesktopCommandPalette({
         list.push({
           id: item.id,
           label: item.label,
-          category: 'Navigation',
           icon: item.icon,
           run: () => onSelectTab(item.tab),
         })
@@ -98,7 +110,6 @@ export function DesktopCommandPalette({
       list.push({
         id: 'reveal-folder',
         label: m.settings.openInFinder,
-        category: 'System',
         icon: FolderOpen,
         run: () => {
           void getDownloadsDir().then((dir) => {
@@ -106,18 +117,6 @@ export function DesktopCommandPalette({
           })
         },
       })
-    }
-
-    if (q.length === 0) {
-      for (const item of recent.slice(0, 5)) {
-        list.push({
-          id: `recent:${item.input}`,
-          label: item.input,
-          category: m.palette.recent,
-          icon: item.isLink ? Link2 : Search,
-          run: () => onSubmit(item.input),
-        })
-      }
     }
 
     return list
@@ -160,100 +159,77 @@ export function DesktopCommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 px-4 pt-[12vh] backdrop-blur-md"
+      className="fixed inset-0 z-50 flex animate-scrim-in items-start justify-center bg-black/40 px-4 pt-1"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
     >
+      {/* Opens where the search bar is and at its height, so the bar reads as
+          having grown rather than as something new in front of it. */}
       <div
         role="dialog"
         aria-modal="true"
         aria-label={m.desktopNav.search}
-        className="w-full max-w-xl overflow-hidden rounded-panel border border-fg/[0.14] bg-panel/95 shadow-[0_30px_90px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+        className="palette w-full max-w-xl origin-top overflow-hidden rounded-panel bg-panel shadow-[0_24px_70px_rgb(0_0_0/0.45)] ring-1 ring-fg/[0.12]"
       >
-        {/* Search Bar */}
-        <div className="flex items-center gap-3 border-b border-fg/[0.08] px-4 py-3 bg-well/20">
-          <Search className="size-4.5 shrink-0 text-lime-flash" />
+        <div className="flex h-12 items-center gap-3 px-4">
+          <Search className="size-4 shrink-0 text-ink-400" />
           <input
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={m.palette.placeholder}
+            aria-label={m.palette.placeholder}
+            role="combobox"
+            aria-expanded
+            aria-controls="palette-list"
+            aria-activedescendant={actions[active] ? `palette-${active}` : undefined}
             dir="auto"
-            className="h-9 w-full bg-transparent text-sm font-medium text-ink-100 outline-none placeholder:text-ink-500"
+            spellCheck={false}
+            className="h-full w-full bg-transparent text-body text-ink-100 outline-none placeholder:text-ink-400"
           />
-          <kbd className="shrink-0 rounded border border-fg/[0.1] bg-fg/[0.04] px-2 py-0.5 font-sans text-micro font-medium text-ink-400">
-            esc
-          </kbd>
         </div>
-
-        {/* Action List */}
-        <ul ref={listRef} className="max-h-80 overflow-y-auto p-2 space-y-1">
+        <ul
+          ref={listRef}
+          id="palette-list"
+          role="listbox"
+          className="max-h-[min(24rem,60vh)] overflow-y-auto border-t border-fg/[0.07] p-1.5"
+        >
           {actions.map((action, i) => {
             const Icon = action.icon
             const isActive = i === active
             return (
-              <li key={action.id}>
-                <button
-                  type="button"
-                  data-active={isActive || undefined}
-                  onMouseEnter={() => setActive(i)}
-                  onClick={() => {
-                    onClose()
-                    action.run()
-                  }}
-                  className={clsx(
-                    'flex h-11 w-full items-center gap-3 rounded-ctl px-3.5 text-start text-mini transition duration-100',
-                    isActive
-                      ? 'bg-lime-flash/[0.1] border border-lime-flash/30 text-ink-100 shadow-sm'
-                      : 'border border-transparent text-ink-300 hover:bg-fg/[0.04] hover:text-ink-100',
-                  )}
+              <li
+                key={action.id}
+                id={`palette-${i}`}
+                role="option"
+                aria-selected={isActive}
+                data-active={isActive || undefined}
+                onMouseMove={() => setActive(i)}
+                onClick={() => {
+                  onClose()
+                  action.run()
+                }}
+                className={clsx(
+                  'flex h-10 cursor-default items-center gap-3 rounded-ctl px-3 text-mini',
+                  isActive ? 'bg-fg/[0.08] text-ink-100' : 'text-ink-300',
+                )}
+              >
+                <Icon className="size-4 shrink-0 text-ink-400" />
+                <span
+                  className={clsx('min-w-0 flex-1 truncate', faNumerals(action.label))}
+                  dir="auto"
                 >
-                  <Icon
-                    className={clsx(
-                      'size-4 shrink-0',
-                      isActive ? 'text-lime-flash' : 'text-ink-500',
-                    )}
-                  />
-                  <span
-                    className={clsx(
-                      'min-w-0 flex-1 truncate font-medium',
-                      faNumerals(action.label),
-                    )}
-                    dir="auto"
-                  >
-                    {action.label}
-                  </span>
-                  {isActive && (
-                    <div className="flex items-center gap-1.5 shrink-0 text-micro text-lime-flash font-mono">
-                      <span>↵</span>
-                      <CornerDownLeft className="size-3" />
-                    </div>
-                  )}
-                </button>
+                  {action.label}
+                </span>
+                {isActive && <CornerDownLeft className="size-3.5 shrink-0 text-ink-400" />}
               </li>
             )
           })}
           {actions.length === 0 && (
-            <li className="px-4 py-8 text-center text-mini text-ink-500">{m.palette.empty}</li>
+            <li className="px-3 py-6 text-center text-mini text-ink-400">{m.palette.empty}</li>
           )}
         </ul>
-
-        {/* Footer shortcuts hint */}
-        <div className="flex items-center justify-between border-t border-fg/[0.06] bg-well/30 px-4 py-2 text-[10px] text-ink-500">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1">
-              <kbd className="font-mono text-ink-400">↑↓</kbd> {m.palette.navigate}
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="font-mono text-ink-400">↵</kbd> {m.palette.select}
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="font-mono text-ink-400">Esc</kbd> {m.palette.close}
-            </span>
-          </div>
-          <span className="text-lime-flash/70 font-medium">{m.desktopNav.appName}</span>
-        </div>
       </div>
     </div>
   )

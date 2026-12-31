@@ -153,6 +153,9 @@
   /* Recessed areas — input wells, a sidebar footer. */
   --color-well: #000000;
   --color-shade: #000000;
+  /* The lit half of a segmented control: a wash on dark, paper on light. */
+  --color-segment: color-mix(in oklab, #ffffff 15%, transparent);
+  --shadow-segment: none;
 
   /* Type ramp — meta / control / content / reading / headings. Nothing
      off-scale. */
@@ -165,6 +168,9 @@
   /* 18px — the lyric sheet, the one surface here that is read rather than
      operated. Leading is generous because Persian ascenders and descenders
      need more room than the 1.5 the UI sizes use. */
+  --text-title: 1.5rem; /* 24px — the name of a page, once per page */
+  --text-title--line-height: 1.3;
+  --text-title--letter-spacing: -0.015em;
   --text-lyric: 1.125rem;
   --text-lyric--line-height: 2;
 
@@ -435,6 +441,16 @@ html[data-theme='light'] {
   --color-shade: #5b6450;
 }
 
+html[data-theme='light'] {
+  --color-segment: #ffffff;
+  --shadow-segment: 0 1px 2px rgb(0 0 0 / 0.14), 0 0 0 0.5px rgb(0 0 0 / 0.06);
+}
+
+/* Persian words set tighter than drawn lose their joins. */
+[dir='rtl'] .text-title {
+  letter-spacing: normal;
+}
+
 /* Keep the historical accent token names across palettes. */
 html[data-palette='mono'] {
   --signal: #c8f24f;
@@ -653,6 +669,17 @@ body {
 html {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--color-fg) 15%, transparent) transparent;
+}
+
+/* The search bar opening into its list: it unrolls from the bar's own edge. */
+.palette {
+  animation: palette-in 200ms var(--ease-out-expo) both;
+}
+@keyframes palette-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96, 0.9);
+  }
 }
 
 /* Native window dragging for custom titlebar */

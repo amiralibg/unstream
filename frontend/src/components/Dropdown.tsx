@@ -151,7 +151,7 @@ export function Dropdown({
         onClick={() => setOpen((was) => !was)}
         onKeyDown={onKeyDown}
         className={clsx(
-          'flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 text-[11px] font-semibold outline-none transition',
+          'flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-ctl border px-2.5 text-micro font-semibold outline-none transition',
           'focus-visible:ring-2 focus-visible:ring-lime-flash/40',
           open
             ? 'border-lime-flash/40 bg-fg/[0.07] text-ink-100'
@@ -176,7 +176,7 @@ export function Dropdown({
           className={clsx(
             // Above the panel's own stacking, and tall enough to scroll
             // rather than run off the window on a short list of many.
-            'absolute z-50 max-h-64 min-w-full overflow-y-auto rounded-xl border border-fg/[0.09] bg-panel p-1 shadow-[0_18px_40px_rgba(0,0,0,0.5)] animate-fade-up',
+            'absolute z-50 max-h-64 min-w-full overflow-y-auto rounded-btn border border-fg/[0.09] bg-panel p-1 shadow-[0_18px_40px_rgba(0,0,0,0.5)] animate-fade-up',
             align === 'end' ? 'end-0' : 'start-0',
             dropUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
           )}
@@ -196,7 +196,7 @@ export function Dropdown({
                   onPointerEnter={() => setActive(i)}
                   onClick={() => choose(i)}
                   className={clsx(
-                    'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-start text-[11px] transition',
+                    'flex w-full items-center gap-2 rounded-ctl px-2.5 py-1.5 text-start text-micro transition',
                     i === active ? 'bg-fg/[0.07]' : 'bg-transparent',
                     isSelected ? 'font-semibold text-lime-flash' : 'font-medium text-ink-200',
                   )}
@@ -204,7 +204,7 @@ export function Dropdown({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{option.label}</span>
                     {option.hint && (
-                      <span className="mt-0.5 block truncate text-[10px] font-normal text-ink-500">
+                      <span className="mt-0.5 block truncate text-micro font-normal text-ink-500">
                         {option.hint}
                       </span>
                     )}

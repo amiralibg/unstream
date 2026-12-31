@@ -6,14 +6,12 @@ import {
   FileDown,
   FileUp,
   GripVertical,
-  HardDrive,
   ListMusic,
   LoaderCircle,
   Pause,
   Pencil,
   Play,
   Plus,
-  Radio,
   Shuffle,
   Trash2,
   TriangleAlert,
@@ -36,7 +34,7 @@ import {
 } from '../lib/api'
 import { revealFile } from '../lib/desktop'
 import { playlistDownloadUrl, useDownloads } from '../lib/downloads'
-import { faNumerals, useMessages } from '../lib/i18n'
+import { faNumerals, useLocale, useMessages } from '../lib/i18n'
 import { useCoverColor } from '../lib/coverColor'
 import { usePlayer } from '../lib/player'
 import {
@@ -49,7 +47,8 @@ import {
 } from '../lib/playlists'
 import { useToast } from '../lib/toast'
 import { Artwork, PlayingBars, PlaylistCover } from './Artwork'
-import { fmtDuration } from './DesktopLibraryView'
+import { buttonStyle, EmptyState } from './DesktopPage'
+import { fmtDuration } from '../lib/format'
 import { SongMenu } from './SongMenu'
 
 /** The id a playlist row has in the player's queue — what "is this the one
@@ -148,7 +147,7 @@ function ExportMenu({ playlist }: { playlist: Playlist }) {
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="flex h-9 items-center gap-1.5 rounded-ctl border border-fg/[0.08] bg-fg/[0.03] px-3 text-mini font-semibold text-ink-300 transition hover:border-fg/[0.15] hover:text-ink-100 active:scale-95"
+        className={buttonStyle.quiet}
       >
         {run.isPending ? (
           <LoaderCircle className="size-3.5 animate-spin" />
@@ -278,6 +277,7 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
     onError: (err) => push(apiError(err, m), 'error'),
   })
 
+  const { dir } = useLocale()
   const ambient = useCoverColor(playlist?.tracks.find((t) => t.cover)?.cover, id)
 
   if (isPending) {
@@ -333,11 +333,11 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
       <header
-        className="shrink-0 border-b border-fg/[0.06] px-7 py-6 transition-[background] duration-500"
+        className="shrink-0 px-7 pt-6 pb-4 transition-[background] duration-500"
         style={
           ambient
             ? {
-                background: `radial-gradient(ellipse 75% 130% at 15% 0%, color-mix(in srgb, ${ambient.primary} 28%, transparent), transparent 72%)`,
+                background: `radial-gradient(ellipse 75% 130% at ${dir === 'rtl' ? '85%' : '15%'} 0%, color-mix(in srgb, ${ambient.primary} 28%, transparent), transparent 72%)`,
               }
             : undefined
         }
@@ -370,7 +370,7 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
               >
                 <h1
                   className={clsx(
-                    'truncate font-display text-3xl font-bold tracking-tight text-ink-100',
+                    'truncate font-display text-title font-bold text-ink-100',
                     faNumerals(playlist.name),
                   )}
                   dir="auto"
@@ -403,7 +403,7 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
             type="button"
             disabled={tracks.length === 0}
             onClick={() => (playlistIsPlaying ? toggle() : playFrom(0))}
-            className="flex h-9 items-center gap-1.5 rounded-btn bg-lime-flash px-4 text-mini font-bold text-ink-950 shadow-md shadow-lime-flash/20 transition hover:bg-lime-soft active:scale-95 disabled:opacity-40"
+            className={buttonStyle.primary}
           >
             {playlistIsPlaying && playing ? (
               <Pause className="size-3.5 fill-current" />
@@ -418,7 +418,7 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
             onClick={shuffleAll}
             aria-label={m.playlists.shuffle}
             title={m.playlists.shuffle}
-            className="grid size-9 place-items-center rounded-ctl border border-fg/[0.08] bg-fg/[0.03] text-ink-300 transition hover:border-lime-flash/40 hover:text-lime-flash active:scale-95 disabled:opacity-40"
+            className={buttonStyle.icon}
           >
             <Shuffle className="size-3.5" />
           </button>
@@ -428,7 +428,7 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
                 type="button"
                 disabled={download.isPending || running}
                 onClick={() => download.mutate()}
-                className="flex h-9 items-center gap-1.5 rounded-ctl border border-fg/[0.08] bg-fg/[0.03] px-3 text-mini font-semibold text-ink-200 transition hover:border-lime-flash/40 hover:text-lime-flash active:scale-95 disabled:opacity-60"
+                className={buttonStyle.quiet}
               >
                 {download.isPending || running ? (
                   <LoaderCircle className="size-3.5 animate-spin" />
@@ -449,7 +449,7 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
             songs={() => tracks.map((t) => playlistQueueItem(t).song!)}
             items={items}
             label={m.player.addToQueue}
-            className="grid size-9 place-items-center rounded-ctl border border-fg/[0.08] bg-fg/[0.03] text-ink-300 transition hover:border-lime-flash/40 hover:text-lime-flash active:scale-95"
+            className={buttonStyle.icon}
           />
           <div className="ms-auto flex items-center gap-2">
             <ExportMenu playlist={playlist} />
@@ -481,7 +481,7 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
                 onClick={() => setConfirmDelete(true)}
                 aria-label={m.playlists.delete}
                 title={m.playlists.delete}
-                className="grid size-9 place-items-center rounded-ctl border border-fg/[0.08] bg-fg/[0.03] text-ink-400 transition hover:border-danger/40 hover:text-danger active:scale-95"
+                className={clsx(buttonStyle.icon, 'hover:text-danger')}
               >
                 <Trash2 className="size-3.5" />
               </button>
@@ -538,12 +538,12 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
                     setDragOver(null)
                   }}
                   className={clsx(
-                    'group flex items-center gap-2 rounded-panel border pe-2 transition',
+                    'group flex items-center gap-2 rounded-btn pe-2',
                     active
-                      ? 'border-lime-flash/30 bg-lime-flash/[0.07]'
+                      ? 'bg-fg/[0.07]'
                       : dragOver === at && dragFrom !== at
-                        ? 'border-lime-flash/30 bg-lime-flash/[0.04]'
-                        : 'border-transparent hover:border-fg/[0.06] hover:bg-fg/[0.03]',
+                        ? 'bg-fg/[0.045] ring-1 ring-lime-flash/50'
+                        : 'hover:bg-fg/[0.045]',
                     dragFrom === at && 'opacity-40',
                   )}
                 >
@@ -566,14 +566,14 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
                     <Artwork
                       src={entry.cover ?? undefined}
                       hasCover={Boolean(entry.cover)}
+                      flight={queueId(entry)}
                       className="size-10"
                       iconClassName="size-4"
                     />
                     <span className="min-w-0 flex-1">
                       <span
                         className={clsx(
-                          'block truncate text-mini font-semibold',
-                          active ? 'text-lime-flash' : 'text-ink-100',
+                          'block truncate text-mini font-medium text-ink-100',
                           faNumerals(entry.title),
                         )}
                         dir="auto"
@@ -607,20 +607,11 @@ function PlaylistDetail({ id, onDeleted }: { id: string; onDeleted: () => void }
                       <TriangleAlert className="size-3" />
                       {m.track.failed}
                     </span>
-                  ) : entry.file_id ? (
+                  ) : entry.file_id ? null : (
                     <span
-                      className="hidden shrink-0 items-center gap-1 rounded bg-lime-flash/10 px-1.5 py-0.5 text-[10px] font-medium text-lime-flash sm:inline-flex"
-                      title={m.player.onDisk}
-                    >
-                      <HardDrive className="size-3" />
-                      {m.player.onDisk}
-                    </span>
-                  ) : (
-                    <span
-                      className="hidden shrink-0 items-center gap-1 rounded bg-fg/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-ink-400 sm:inline-flex"
+                      className="hidden shrink-0 text-micro text-ink-400 sm:inline"
                       title={m.player.online}
                     >
-                      <Radio className="size-3" />
                       {m.player.online}
                     </span>
                   )}
@@ -702,15 +693,12 @@ export function DesktopPlaylistsView({
   })
 
   return (
-    <div className="flex h-full min-w-0 overflow-hidden bg-ink-950">
-      <section className="flex w-[17rem] shrink-0 flex-col border-e border-fg/[0.06] bg-well/10">
-        <header className="shrink-0 space-y-3 border-b border-fg/[0.06] px-4 py-5">
-          <div>
-            <h1 className="font-display text-xl font-bold tracking-tight text-ink-100">
-              {m.playlists.title}
-            </h1>
-            <p className="mt-1 text-micro leading-relaxed text-ink-500">{m.playlists.subtitle}</p>
-          </div>
+    <div className="flex h-full min-w-0 overflow-hidden bg-panel">
+      <section className="flex w-[17rem] shrink-0 flex-col border-e border-fg/[0.07]">
+        <header className="shrink-0 space-y-4 px-5 pt-6 pb-4">
+          <h1 className="flex min-h-9 items-center font-display text-title font-bold text-ink-100">
+            {m.playlists.title}
+          </h1>
           {creating ? (
             <NameForm
               pending={create.isPending}
@@ -722,7 +710,7 @@ export function DesktopPlaylistsView({
               <button
                 type="button"
                 onClick={() => setCreating(true)}
-                className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-ctl bg-lime-flash px-3 text-micro font-bold text-ink-950 transition hover:bg-lime-soft active:scale-95"
+                className={clsx(buttonStyle.primary, 'flex-1')}
               >
                 <Plus className="size-3.5" />
                 {m.playlists.create}
@@ -732,7 +720,7 @@ export function DesktopPlaylistsView({
                 onClick={() => fileRef.current?.click()}
                 disabled={importFile.isPending}
                 title={m.playlists.importHint}
-                className="flex h-8 items-center gap-1.5 rounded-ctl border border-fg/[0.08] bg-fg/[0.03] px-3 text-micro font-semibold text-ink-300 transition hover:border-fg/[0.15] hover:text-ink-100 active:scale-95 disabled:opacity-60"
+                className={buttonStyle.quiet}
               >
                 {importFile.isPending ? (
                   <LoaderCircle className="size-3.5 animate-spin" />
@@ -763,8 +751,6 @@ export function DesktopPlaylistsView({
             ))
           ) : isError ? (
             <p className="p-3 text-mini text-danger">{apiError(error, m)}</p>
-          ) : playlists.length === 0 ? (
-            <p className="p-3 text-mini text-ink-500">{m.playlists.noneYet}</p>
           ) : (
             playlists.map((playlist) => {
               const active = playlist.id === selectedId
@@ -775,30 +761,27 @@ export function DesktopPlaylistsView({
                   onClick={() => onSelect(playlist.id)}
                   aria-current={active ? 'page' : undefined}
                   className={clsx(
-                    'mb-1 flex w-full items-center gap-3 rounded-ctl border p-2 text-start transition',
-                    active
-                      ? 'border-lime-flash/25 bg-lime-flash/[0.08]'
-                      : 'border-transparent hover:bg-fg/[0.04]',
+                    'flex w-full items-center gap-3 rounded-btn p-2 text-start',
+                    active ? 'bg-fg/[0.07]' : 'hover:bg-fg/[0.045]',
                   )}
                 >
                   <PlaylistCover
                     covers={playlist.covers}
                     className="size-10"
                     iconClassName="size-4"
-                    rounded="rounded-lg"
+                    rounded="rounded-ctl"
                   />
                   <span className="min-w-0 flex-1">
                     <span
                       className={clsx(
-                        'block truncate text-mini font-semibold',
-                        active ? 'text-lime-flash' : 'text-ink-100',
+                        'block truncate text-mini font-medium text-ink-100',
                         faNumerals(playlist.name),
                       )}
                       dir="auto"
                     >
                       {playlist.name}
                     </span>
-                    <span className="mt-0.5 block truncate text-[11px] text-ink-500">
+                    <span className="mt-0.5 block truncate text-micro text-ink-500">
                       {m.playlists.trackCount(playlist.count)}
                     </span>
                   </span>
@@ -814,15 +797,7 @@ export function DesktopPlaylistsView({
           <PlaylistDetail key={selectedId} id={selectedId} onDeleted={() => onSelect(null)} />
         ) : (
           !isPending && (
-            <div className="flex h-full flex-col items-center justify-center p-8 text-center">
-              <div className="mb-4 grid size-14 place-items-center rounded-2xl border border-fg/[0.08] bg-fg/[0.03] text-ink-400 shadow-xl">
-                <ListMusic className="size-6" strokeWidth={1.75} />
-              </div>
-              <h2 className="font-display text-base font-bold text-ink-100">{m.playlists.empty}</h2>
-              <p className="mt-1.5 max-w-sm text-mini leading-relaxed text-ink-400">
-                {m.playlists.emptyHint}
-              </p>
-            </div>
+            <EmptyState title={m.playlists.empty} hint={m.playlists.emptyHint} className="px-8" />
           )
         )}
       </section>

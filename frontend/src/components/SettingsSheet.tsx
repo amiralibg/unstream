@@ -82,26 +82,16 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
   return (
     <Sheet label={m.settings.label} onClose={onClose}>
       <div className="space-y-6 p-5 sm:p-6 overflow-y-auto overscroll-contain">
-        <div className="divide-y divide-ink-800">
-          <div className="py-4 first:pt-0">
-            <LanguagePicker />
-          </div>
+        <div>
+          <LanguagePicker className="min-h-12 justify-between" />
 
-          <div className="py-4">
-            <ThemePicker />
-          </div>
+          <ThemePicker className="min-h-12 justify-between" />
 
-          <div className="py-4">
-            <PalettePicker />
-          </div>
+          <PalettePicker className="min-h-12 justify-between" />
 
-          <div className="py-4">
-            <QualityPicker />
-          </div>
+          <QualityPicker className="min-h-12 justify-between" />
 
-          <div className="py-4">
-            <LyricsToggle />
-          </div>
+          <LyricsToggle className="min-h-12 justify-between" />
 
           {desktop && (
             <>

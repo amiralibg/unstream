@@ -22,12 +22,11 @@ another search. Only its first entries are read: a mix is effectively
 endless, and paging through all of it took over a minute.
 """
 
-import os
 import random
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from . import deezer, downloader, playlists, ytdlp
+from . import deezer, playlists, sources, ytdlp
 from .models import ProviderError, Track
 
 RADIO_SIZE = 40
@@ -108,14 +107,12 @@ def _deezer(title: str, artist: str, limit: int) -> list[Track]:
     return [deezer._track_from_api(item) for item in items]
 
 
-def _youtube_disabled() -> bool:
-    return os.getenv("UNSTREAM_YOUTUBE_DISABLED", "").lower() in ("1", "true", "yes")
-
-
 def _youtube_mix(title: str, artist: str, limit: int) -> list[Track]:
     seed = Track(id="seed", title=title, artists=[artist] if artist else [], album="", duration_ms=0, cover_url=None)
-    page = downloader.search_source(seed, prefix="ytsearch5")
-    video = re.search(r"(?:v=|youtu\.be/)([\w-]{11})", page)
+    if ytdlp.youtube_blocked():
+        return []
+    hits = sources.on_youtube(seed)
+    video = re.search(r"(?:v=|youtu\.be/)([\w-]{11})", hits[0].url) if hits else None
     if not video:
         return []
     vid = video.group(1)
@@ -138,7 +135,7 @@ def similar(title: str, artist: str, limit: int = MAX_RESULTS) -> list[dict]:
     """Up to `limit` songs in the spirit of (title, artist), as track dicts
     with `file_id` set when the song is already in the library."""
     found = _deezer(title, artist, limit)
-    if len(found) < ENOUGH and not _youtube_disabled():
+    if len(found) < ENOUGH and not ytdlp.youtube_disabled():
         try:
             found += _youtube_mix(title, artist, limit)
         except Exception:  # noqa: BLE001 — a fallback that fails leaves what Deezer gave

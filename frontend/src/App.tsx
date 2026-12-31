@@ -1,17 +1,22 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  Suspense,
+  lazy,
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
-import { Download, Link2 as LinkIcon, Search, X } from 'lucide-react'
+import { Download, X } from 'lucide-react'
 import clsx from 'clsx'
 import signalWaveUrl from './assets/signal.png'
 import { BrandEmblem } from './components/BrandEmblem'
-import {
-  AcousticBurst,
-  BpmTapper,
-  HeroVinyl,
-  StudioModePill,
-  useSecretCode,
-} from './components/WebEasterEggs'
+import { AcousticBurst, StudioModePill, useSecretCode } from './components/WebEasterEggs'
+import { HeroBadge } from './components/HeroBadge'
+import { HeroCassette, HeroRecord } from './components/HeroRecord'
 import { playStudioChord } from './lib/webSynth'
 import {
   checkForAppUpdates,
@@ -25,40 +30,38 @@ import {
   apiError,
   getArtist,
   isCanceled,
-  isConnectionError,
   isCatalogUrl,
   mergeResults,
   resolveUrl,
   searchCatalog,
+  streamSearch,
   type ArtistDetail,
   type Collection,
+  type SearchPage,
   type SearchResult,
 } from './lib/api'
 import { UrlForm } from './components/UrlForm'
 import { DownloadPromo } from './components/DownloadPromo'
 import { CollectionView } from './components/CollectionView'
 import { CollectionSkeleton } from './components/CollectionSkeleton'
-import { SearchResults } from './components/SearchResults'
+import { ResultsSkeleton, SearchResults } from './components/SearchResults'
+import { BackButton, ErrorNote, SharedArrival } from './components/Notices'
+import { buttonStyle, DesktopPage, EmptyState } from './components/DesktopPage'
 import { ArtistView } from './components/ArtistView'
 import { DownloadsDock } from './components/DownloadsDock'
-import { QualityPicker } from './components/QualityPicker'
-import { LyricsToggle } from './components/LyricsToggle'
 import { LanguagePicker } from './components/LanguagePicker'
-import { ThemePicker } from './components/ThemePicker'
 import { SettingsSheet } from './components/SettingsSheet'
+import { DesktopCommandPalette } from './components/DesktopCommandPalette'
 import { DesktopTitleBar } from './components/DesktopTitleBar'
 import { PlayerBar } from './components/PlayerBar'
 import { DockedQueueRail } from './components/QueuePanel'
 import { PlayerProvider } from './lib/player'
-import { DesktopSidebar, type DesktopTab } from './components/DesktopSidebar'
+import { DESKTOP_TABS, DesktopSidebar, type DesktopTab } from './components/DesktopSidebar'
 
-// The four desktop views and the palette are the largest components in the
+// The desktop views are the largest components in the
 // tree and none of them exists on the web. Splitting them keeps them out of
 // the browser bundle entirely, and on the desktop they load from a local
 // server the moment a tab is first opened — which is to say, instantly.
-const DesktopCommandPalette = lazy(() =>
-  import('./components/DesktopCommandPalette').then((m) => ({ default: m.DesktopCommandPalette })),
-)
 const Discover = lazy(() => import('./components/Discover'))
 const DesktopLibraryView = lazy(() =>
   import('./components/DesktopLibraryView').then((m) => ({ default: m.DesktopLibraryView })),
@@ -78,7 +81,7 @@ const KaraokeView = lazy(() =>
 import { SettingsIcon } from './components/icons'
 import { RecentSearches } from './components/RecentSearches'
 import { DownloadsProvider, useDownloads } from './lib/downloads'
-import { LocaleProvider, useDirectional, useMessages } from './lib/i18n'
+import { LocaleProvider, useMessages } from './lib/i18n'
 import type { Messages } from './lib/locales/en'
 import { clearRecentSearches, recentSearches, rememberSearch } from './lib/recent'
 import { ToastProvider, useToast } from './lib/toast'
@@ -312,10 +315,10 @@ function YouTubeDisabledBanner() {
   if (!isYouTubeDisabled || desktop || isLocal() || closed) return null
 
   return (
-    <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-fg/[0.09] bg-ink-900/95 p-3.5 text-xs text-ink-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] animate-fade-up">
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-panel border border-fg/[0.09] bg-ink-900/95 p-3.5 text-xs text-ink-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] animate-fade-up">
       <div className="flex items-center gap-2.5">
         <span
-          className="grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold text-black"
+          className="grid size-5 shrink-0 place-items-center rounded-full text-micro font-bold text-black"
           style={{ background: 'var(--signal, var(--color-lime-flash))' }}
         >
           !
@@ -346,8 +349,14 @@ function Shell() {
   const [stack, setStack] = useState<View[]>([])
   const [initialParams] = useState(() => new URLSearchParams(window.location.search))
   const inputRef = useRef<HTMLInputElement | null>(null)
-  const [desktopTab, setDesktopTab] = useState<DesktopTab>(() =>
+  const [desktopTab, showDesktopTab] = useState<DesktopTab>(() =>
     ['url', 'artist', 'q'].some((key) => initialParams.has(key)) ? 'search' : 'discover',
+  )
+  // As a transition, so the tab being left stays up for the moment the next
+  // one's file takes, instead of a blank panel standing in for it.
+  const setDesktopTab = useCallback(
+    (tab: DesktopTab) => startTransition(() => showDesktopTab(tab)),
+    [],
   )
   const [openPlaylist, setOpenPlaylist] = useState<string | null>(null)
   // Set when a failure sends the person to Settings: the Connection card
@@ -362,6 +371,8 @@ function Shell() {
   const queryClient = useQueryClient()
   const [studioMode, setStudioMode] = useState(false)
   const [burstId, setBurstId] = useState(0)
+  // The record is a cassette for the rest of the visit, once asked for.
+  const [tape, setTape] = useState(false)
 
   const pendingRef = useRef<AbortController | null>(null)
   const loadMoreAbortRef = useRef<AbortController | null>(null)
@@ -375,6 +386,8 @@ function Shell() {
   const cancelPending = useCallback(() => {
     pendingRef.current?.abort()
     pendingRef.current = null
+    searchAbortRef.current?.abort()
+    searchAbortRef.current = null
     loadMoreAbortRef.current?.abort()
     loadMoreAbortRef.current = null
   }, [])
@@ -389,14 +402,36 @@ function Shell() {
       })
     },
   })
+  // Sources answer one by one, and each answer replaces the list on screen —
+  // until the person starts using it. From then on new results only join the
+  // end: a row must not move out from under a pointer.
+  const touchedRef = useRef(false)
+  const showResults = useCallback((query: string, page: SearchPage) => {
+    setStack((s) => {
+      const fresh: View = {
+        type: 'search',
+        query,
+        results: page.results,
+        page: page.page,
+        hasMore: page.has_more,
+      }
+      const at = s.findIndex((v) => v.type === 'search' && v.query === query)
+      if (at === -1) return [fresh]
+      const current = s[at]
+      if (current.type !== 'search') return s
+      const merged = touchedRef.current ? mergeResults(current.results, page.results) : page.results
+      return s.with(at, { ...fresh, results: merged })
+    })
+  }, [])
+  const searchAbortRef = useRef<AbortController | null>(null)
   const search = useMutation({
-    mutationFn: ({ query, page = 0 }: { query: string; page?: number }) => {
-      const signal = nextSignal()
-      return queryClient.fetchQuery({
-        queryKey: ['search', query.trim().toLowerCase(), page],
-        queryFn: () => searchCatalog(query, page, signal),
-        staleTime: 2 * 60_000,
-      })
+    mutationFn: ({ query }: { query: string }) => {
+      nextSignal() // whatever was opening is no longer wanted
+      searchAbortRef.current?.abort()
+      const controller = new AbortController()
+      searchAbortRef.current = controller
+      touchedRef.current = false
+      return streamSearch(query, (page) => showResults(query, page), controller.signal)
     },
   })
   const artist = useMutation({
@@ -422,7 +457,6 @@ function Shell() {
 
   const m = useMessages()
   const desktopMode = isDesktop()
-  const { Back, Forward, backNudge, forwardNudge } = useDirectional()
 
   const [sharedArrival, setSharedArrival] = useState<
     null | { kind: 'url' | 'artist' } | { kind: 'q'; query: string }
@@ -461,7 +495,9 @@ function Shell() {
     setSharedArrival(null)
     setRecent(rememberSearch(input))
     if (desktopMode) setDesktopTab('search')
-    if (!desktopMode && /^(unstream|gole yakh|گل یخ|vinyl|گرامافون|کاست)$/i.test(input.trim())) {
+    if (!desktopMode && /^(cassette|mixtape|کاست|نوار کاست)$/i.test(input.trim())) {
+      setTape(true)
+    } else if (!desktopMode && /^(unstream|gole yakh|گل یخ|vinyl|گرامافون)$/i.test(input.trim())) {
       playStudioChord()
       setBurstId((n) => n + 1)
     }
@@ -469,21 +505,7 @@ function Shell() {
     if (isCatalogUrl(input)) {
       openCollection(input, false)
     } else {
-      search.mutate(
-        { query: input },
-        {
-          onSuccess: (page) =>
-            setStack([
-              {
-                type: 'search',
-                query: input,
-                results: page.results,
-                page: page.page,
-                hasMore: page.has_more,
-              },
-            ]),
-        },
-      )
+      search.mutate({ query: input })
     }
   }
 
@@ -561,28 +583,17 @@ function Shell() {
       })
     } else if (q) {
       setSharedArrival({ kind: 'q', query: q })
-      search.mutate(
-        { query: q },
-        {
-          onSuccess: (page) =>
-            setStack([
-              {
-                type: 'search',
-                query: q,
-                results: page.results,
-                page: page.page,
-                hasMore: page.has_more,
-              },
-            ]),
-        },
-      )
+      search.mutate({ query: q })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
     const focusSearch = (select = false) => {
-      if (desktopMode) setDesktopTab('search')
+      if (desktopMode) {
+        setPaletteOpen(true)
+        return
+      }
       setFocusPulse((p) => p + 1)
       if (!inputRef.current) {
         wantsFocusRef.current = true
@@ -607,41 +618,16 @@ function Shell() {
     }
     const onKey = (e: KeyboardEvent) => {
       if (desktopMode && (e.metaKey || e.altKey) && !e.shiftKey && !e.ctrlKey) {
-        if (e.key === '1') {
+        const tab = DESKTOP_TABS[Number(e.key) - 1]
+        if (tab) {
           e.preventDefault()
-          setDesktopTab('search')
-          return
-        } else if (e.key === '2') {
-          e.preventDefault()
-          setDesktopTab('downloads')
-          return
-        } else if (e.key === '3') {
-          e.preventDefault()
-          setDesktopTab('library')
-          return
-        } else if (e.key === '4') {
-          e.preventDefault()
-          setDesktopTab('playlists')
-          return
-        } else if (e.key === '6') {
-          e.preventDefault()
-          setDesktopTab('discover')
-          return
-        } else if (e.key === '5') {
-          e.preventDefault()
-          setDesktopTab('settings')
+          setDesktopTab(tab)
           return
         }
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        // Desktop gets the command palette — typing there searches directly,
-        // so it replaces the focus-search shortcut. Web keeps the old path.
-        if (desktopMode) {
-          setPaletteOpen(true)
-        } else {
-          focusSearch(true)
-        }
+        focusSearch(true)
         return
       }
       if (e.key === 'Escape') {
@@ -667,14 +653,24 @@ function Shell() {
       document.removeEventListener('paste', onPaste)
       window.removeEventListener('keydown', onKey)
     }
-  }, [cancelPending, desktopMode])
+  }, [cancelPending, desktopMode, setDesktopTab])
 
-  const busy = resolve.isPending || search.isPending || artist.isPending
-  busyRef.current = busy
+  // Once the first source has answered there is something to read, and the
+  // page stops being busy; `search.isPending` stays true until the last one.
+  const searchedFor = search.isPending ? search.variables.query : null
+  const awaitingResults =
+    searchedFor !== null && !stack.some((v) => v.type === 'search' && v.query === searchedFor)
+  const busy = resolve.isPending || artist.isPending || awaitingResults
+  busyRef.current = busy || search.isPending
   const error = [resolve.error, search.error, artist.error].find((e) => e && !isCanceled(e)) ?? null
   const view = stack.at(-1)
   const previous = stack.at(-2)
   const landing = stack.length === 0 && !busy && !error
+  const searchOnScreen = stack.findLast((v) => v.type === 'search')?.query
+
+  // The hero stays through a first search, so its record can be seen working,
+  // and gives way when there is something to read.
+  const heroOpen = stack.length === 0 && !error
 
   const goHome = () => {
     setStack([])
@@ -690,6 +686,20 @@ function Shell() {
       : view.type === 'artist'
         ? `artist:${view.artist.id}`
         : `search:${view.query}`
+
+  // Split so the website never downloads them, then fetched here as soon as
+  // the app is idle: a tab must not wait for a file.
+  useEffect(() => {
+    if (!desktopMode) return
+    const timer = setTimeout(() => {
+      void import('./components/DesktopLibraryView')
+      void import('./components/DesktopDownloadsView')
+      void import('./components/DesktopPlaylistsView')
+      void import('./components/DesktopSettingsView')
+      void import('./components/KaraokeView')
+    }, 200)
+    return () => clearTimeout(timer)
+  }, [desktopMode])
 
   const handleDesktopUrl = useCallback(
     (url: string) => {
@@ -716,16 +726,57 @@ function Shell() {
   }, [studioMode, m.easter.studioOff, m.easter.studioUnlocked, push])
 
   const handleSecretTrigger = useCallback(
-    (source: 'konami' | 'word') => {
+    (source: 'konami' | 'word' | 'tape') => {
       if (desktopMode) return
+      if (source === 'tape') {
+        setTape(true)
+        push(m.easter.cassetteOn, 'success')
+        return
+      }
       setStudioMode(true)
       setBurstId((n) => n + 1)
       push(source === 'konami' ? m.easter.konamiUnlocked : m.easter.studioUnlocked, 'success')
     },
-    [desktopMode, m.easter.konamiUnlocked, m.easter.studioUnlocked, push],
+    [desktopMode, m.easter, push],
   )
 
   useSecretCode(handleSecretTrigger)
+
+  const viewBody = busy ? (
+    awaitingResults ? (
+      <ResultsSkeleton />
+    ) : (
+      <CollectionSkeleton />
+    )
+  ) : view ? (
+    <div key={viewKey} className="animate-fade-up">
+      {view.type === 'search' && (
+        <SearchResults
+          query={view.query}
+          results={view.results}
+          searching={searchedFor === view.query}
+          hasMore={view.hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={loadMore}
+          onPick={handlePick}
+          onTouch={() => (touchedRef.current = true)}
+        />
+      )}
+      {view.type === 'artist' && <ArtistView artist={view.artist} onPick={handlePick} />}
+      {view.type === 'collection' && (
+        <CollectionView key={view.url} url={view.url} collection={view.collection} />
+      )}
+    </div>
+  ) : null
+
+  const arrival = sharedArrival && (
+    <SharedArrival
+      arrival={sharedArrival}
+      failed={error !== null}
+      busy={busy}
+      onLeave={leaveSharedArrival}
+    />
+  )
 
   // ==========================================
   // DESKTOP APP SHELL (Sidebar + Views)
@@ -734,7 +785,12 @@ function Shell() {
     return (
       <div className="flex h-screen w-screen flex-col overflow-hidden bg-shell text-ink-100 select-none">
         <DesktopIntegrations onUrl={handleDesktopUrl} />
-        <DesktopTitleBar onOpenPalette={() => setPaletteOpen(true)} />
+        <DesktopTitleBar
+          onOpenPalette={() => setPaletteOpen(true)}
+          query={desktopTab === 'search' ? (searchedFor ?? searchOnScreen) : undefined}
+          busy={busy || search.isPending}
+          onCancel={cancelPending}
+        />
         <OfflineBanner />
 
         <PlayerProvider>
@@ -745,7 +801,10 @@ function Shell() {
               onSelectTab={(tab) => {
                 setConnectionFocus(false)
                 setDesktopTab(tab)
+                // Nothing found yet: the tab is a place to start typing.
+                if (tab === 'search' && landing) setPaletteOpen(true)
               }}
+              onFixConnection={openConnectionSettings}
               activePlaylist={openPlaylist}
               onOpenPlaylist={(id) => {
                 setOpenPlaylist(id)
@@ -755,7 +814,7 @@ function Shell() {
               onPickRecent={handleSubmit}
             />
 
-            <div className="desktop-content flex-1 min-h-0 min-w-0 overflow-hidden bg-panel sm:rounded-[22px] sm:me-2 sm:mb-2">
+            <div className="desktop-content flex-1 min-h-0 min-w-0 overflow-hidden bg-panel sm:me-2 sm:mb-2 sm:rounded-panel">
               <Suspense fallback={<div className="h-full bg-panel" />}>
                 {desktopTab === 'discover' ? (
                   <Discover onOpen={handleSubmit} onSearch={() => setDesktopTab('search')} />
@@ -771,166 +830,39 @@ function Shell() {
                 ) : desktopTab === 'settings' ? (
                   <DesktopSettingsView focusConnection={connectionFocus} />
                 ) : (
-                  <div className="flex h-full flex-col overflow-y-auto bg-[radial-gradient(ellipse_at_50%_-15%,color-mix(in_oklab,var(--color-lime-flash)_6.5%,transparent),transparent_48%)] px-6 sm:px-8 pb-8 pt-6">
-                    <main className="mx-auto w-full max-w-5xl flex-1">
-                      {sharedArrival ? (
-                        <section className="pt-6 pb-8">
-                          <div className="animate-fade-up rounded-panel border border-lime-flash/25 bg-lime-flash/[0.06] p-4 sm:p-5">
-                            <p className="flex items-center gap-2 text-micro font-semibold text-lime-flash">
-                              <LinkIcon className="size-3.5" />
-                              {m.shared.badge}
-                            </p>
-                            <h1 className="mt-2 font-display text-2xl font-bold text-balance">
-                              {error
-                                ? m.shared.titleError
-                                : sharedArrival.kind === 'q'
-                                  ? m.shared.titleQuery
-                                  : busy
-                                    ? m.shared.titleBusy
-                                    : m.shared.titleDefault}
-                            </h1>
-                            <p className="mt-2 text-mini text-ink-300">
-                              {error ? (
-                                m.shared.bodyError
-                              ) : sharedArrival.kind === 'q' ? (
-                                <>
-                                  {m.shared.queryBefore}{' '}
-                                  <span className="text-lime-flash" dir="auto">
-                                    {m.app.quote(sharedArrival.query)}
-                                  </span>{' '}
-                                  {m.shared.queryAfter}
-                                </>
-                              ) : (
-                                m.shared.bodyDefault
-                              )}
-                            </p>
-                            <button
-                              onClick={leaveSharedArrival}
-                              className="group mt-4 flex items-center gap-1.5 rounded-btn border border-ink-600 px-3.5 py-2 text-mini font-medium text-ink-100 transition duration-200 hover:border-ink-400 active:scale-[0.98]"
-                            >
-                              <Search className="size-3.5" />
-                              {m.shared.searchElse}
-                              <Forward
-                                className={clsx(
-                                  'size-3.5 transition-transform duration-200',
-                                  forwardNudge,
-                                )}
-                              />
-                            </button>
-                          </div>
-                          {error && (
-                            <div
-                              role="alert"
-                              className="mt-4 flex animate-fade-up flex-wrap items-center justify-between gap-3 rounded-btn border border-danger/25 bg-danger/10 px-4 py-3 text-sm text-danger"
-                            >
-                              <span className="min-w-0 flex-1">{apiError(error, m)}</span>
-                              {isConnectionError(error) && (
-                                <button
-                                  type="button"
-                                  onClick={openConnectionSettings}
-                                  className="h-8 shrink-0 rounded-ctl border border-danger/30 px-3 text-mini font-semibold text-ink-100 transition hover:bg-danger/15 active:scale-95"
-                                >
-                                  {m.errors.checkConnection}
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </section>
+                  <DesktopPage
+                    title={
+                      previous ? (
+                        <BackButton label={backLabel(previous.type, m)} onClick={goBack} />
                       ) : (
-                        <section
-                          className={clsx(
-                            'mx-auto w-full transition-[padding] duration-300 ease-out-expo',
-                            landing ? 'max-w-3xl pt-10 pb-8' : 'pt-1 pb-6',
-                          )}
-                        >
-                          <Collapsible open={landing}>
-                            <div className="mb-6 text-center">
-                              <h1 className="font-display text-3xl font-bold tracking-tight text-balance text-ink-100 sm:text-4xl">
-                                {m.desktopNav.search}
-                              </h1>
-                            </div>
-                          </Collapsible>
-
-                          <UrlForm
-                            className="animate-fade-up shadow-[0_14px_45px_rgba(0,0,0,0.28)]"
-                            loading={busy}
-                            onSubmit={handleSubmit}
-                            onCancel={cancelPending}
-                            inputRef={inputRef}
-                            focusPulse={focusPulse}
-                          />
-
-                          <Collapsible open={landing}>
-                            <div className="mt-5 flex justify-center">
-                              <RecentSearches
-                                items={recent}
-                                onPick={handleSubmit}
-                                onClear={() => setRecent(clearRecentSearches())}
-                              />
-                            </div>
-                          </Collapsible>
-
-                          {error && (
-                            <div
-                              role="alert"
-                              className="mt-4 flex animate-fade-up flex-wrap items-center justify-between gap-3 rounded-btn border border-danger/25 bg-danger/10 px-4 py-3 text-sm text-danger"
-                            >
-                              <span className="min-w-0 flex-1">{apiError(error, m)}</span>
-                              {isConnectionError(error) && (
-                                <button
-                                  type="button"
-                                  onClick={openConnectionSettings}
-                                  className="h-8 shrink-0 rounded-ctl border border-danger/30 px-3 text-mini font-semibold text-ink-100 transition hover:bg-danger/15 active:scale-95"
-                                >
-                                  {m.errors.checkConnection}
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </section>
-                      )}
-
-                      {busy && <CollectionSkeleton />}
-                      {!busy && view && (
-                        <div key={viewKey} className="animate-fade-up pb-10">
-                          {previous && (
-                            <button
-                              onClick={goBack}
-                              className="group mb-3 flex items-center gap-1.5 rounded-ctl px-2.5 py-1.5 text-mini font-medium text-ink-300 transition hover:bg-ink-800 hover:text-ink-100 active:scale-[0.98]"
-                            >
-                              <Back
-                                className={clsx(
-                                  'size-4 transition-transform duration-200',
-                                  backNudge,
-                                )}
-                              />
-                              {backLabel(previous.type, m)}
-                            </button>
-                          )}
-                          {view.type === 'search' && (
-                            <SearchResults
-                              query={view.query}
-                              results={view.results}
-                              hasMore={view.hasMore}
-                              loadingMore={loadingMore}
-                              onLoadMore={loadMore}
-                              onPick={handlePick}
-                            />
-                          )}
-                          {view.type === 'artist' && (
-                            <ArtistView artist={view.artist} onPick={handlePick} />
-                          )}
-                          {view.type === 'collection' && (
-                            <CollectionView
-                              key={view.url}
-                              url={view.url}
-                              collection={view.collection}
-                            />
-                          )}
-                        </div>
-                      )}
-                    </main>
-                  </div>
+                        m.desktopNav.search
+                      )
+                    }
+                  >
+                    {arrival}
+                    {error && <ErrorNote error={error} onFix={openConnectionSettings} />}
+                    {landing ? (
+                      <EmptyState
+                        title={m.desktopNav.searchLanding}
+                        hint={
+                          <>
+                            {m.desktopNav.searchLandingHint}
+                            <span className="mt-1 block text-ink-300" dir="ltr">
+                              Spotify, Apple Music, Deezer, YouTube, SoundCloud
+                            </span>
+                          </>
+                        }
+                      >
+                        <RecentSearches
+                          items={recent}
+                          onPick={handleSubmit}
+                          onClear={() => setRecent(clearRecentSearches())}
+                        />
+                      </EmptyState>
+                    ) : (
+                      viewBody
+                    )}
+                  </DesktopPage>
                 )}
               </Suspense>
             </div>
@@ -941,14 +873,13 @@ function Shell() {
           </div>
 
           {paletteOpen && (
-            <Suspense fallback={null}>
-              <DesktopCommandPalette
-                onClose={() => setPaletteOpen(false)}
-                onSelectTab={(tab) => setDesktopTab(tab)}
-                onSubmit={(input) => handleSubmit(input)}
-                recent={recent}
-              />
-            </Suspense>
+            <DesktopCommandPalette
+              onClose={() => setPaletteOpen(false)}
+              onSelectTab={(tab) => setDesktopTab(tab)}
+              onSubmit={(input) => handleSubmit(input)}
+              recent={recent}
+              initial={desktopTab === 'search' ? searchOnScreen : ''}
+            />
           )}
           <PlayerBar
             onExpand={() => setKaraokeOpen(true)}
@@ -993,7 +924,7 @@ function Shell() {
           <div
             className="absolute top-14 left-1/2 h-[210px] w-[min(94vw,52rem)] -translate-x-1/2 transition-opacity duration-700"
             style={{
-              opacity: studioMode ? 0.24 : 0.1,
+              opacity: !heroOpen ? 0 : studioMode ? 0.24 : 0.1,
               background: studioMode ? 'var(--signal, var(--color-lime-flash))' : 'var(--color-fg)',
               WebkitMaskImage: `url(${signalWaveUrl})`,
               maskImage: `url(${signalWaveUrl})`,
@@ -1009,8 +940,8 @@ function Shell() {
 
         <div className="relative z-10">
           {/* Floating Matte Pill Navbar */}
-          <header className="mx-auto w-full max-w-4xl px-4 pt-[calc(1rem+var(--safe-top))] sm:px-5 sm:pt-[calc(1.35rem+var(--safe-top))] select-none">
-            <div className="flex items-center gap-2 rounded-full border border-fg/[0.09] bg-ink-900/90 p-1.5 ps-2 pe-2 shadow-[0_8px_24px_color-mix(in_oklab,var(--color-shade)_22%,transparent),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl">
+          <header className="mx-auto w-full max-w-4xl select-none px-4 pt-[calc(0.75rem+var(--safe-top))] sm:px-7">
+            <div className="flex items-center gap-2 py-1.5">
               <div className="flex items-center gap-2.5">
                 <BrandEmblem
                   studioMode={studioMode}
@@ -1022,151 +953,64 @@ function Shell() {
                   onClick={goHome}
                   disabled={landing}
                   aria-label={m.app.home}
-                  className="rounded-full pe-1 font-display text-[16px] font-semibold tracking-tight text-ink-100 transition hover:text-ink-200 disabled:cursor-default"
+                  className="rounded-ctl pe-1 font-display text-body font-semibold text-ink-100 transition hover:text-ink-200 disabled:cursor-default"
                 >
                   {m.app.name}
                 </button>
               </div>
 
-              <div className="ms-auto hidden items-center gap-1.5 md:flex">
-                <LyricsToggle compact />
-                <QualityPicker compact />
+              <div className="ms-auto flex items-center gap-1">
                 <LanguagePicker compact />
-                <ThemePicker compact />
-                {!isLocal() && (
-                  <a
-                    href="/download"
-                    className="ms-1 inline-flex items-center gap-1.5 rounded-full bg-lime-flash px-3.5 py-1.5 text-micro font-semibold text-lime-ink transition hover:bg-lime-soft active:scale-95"
-                  >
-                    <Download className="size-3.5" strokeWidth={2.25} />
-                    <span>{m.download.eyebrow}</span>
-                  </a>
-                )}
-              </div>
-
-              <div className="ms-auto flex items-center gap-1.5 md:hidden">
-                {!isLocal() && (
-                  <a
-                    href="/download"
-                    aria-label={m.banner.getApp}
-                    className="inline-flex items-center gap-1 rounded-full bg-lime-flash px-3 py-1.5 text-micro font-semibold text-lime-ink transition active:scale-95"
-                  >
-                    <Download className="size-3.5" strokeWidth={2.25} />
-                    <span className="hidden xs:inline">{m.download.eyebrow}</span>
-                  </a>
-                )}
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
                   aria-label={m.settings.open}
+                  title={m.settings.label}
                   aria-haspopup="dialog"
-                  className="tap-target grid size-8.5 shrink-0 place-items-center rounded-full border border-fg/[0.1] bg-fg/[0.05] text-ink-200 transition duration-200 hover:bg-fg/[0.1] hover:text-ink-100 active:scale-90"
+                  className={clsx(buttonStyle.icon, 'tap-target')}
                 >
                   <SettingsIcon className="size-4.5" />
                 </button>
+                {!isLocal() && (
+                  <a href="/download" className={clsx(buttonStyle.primary, 'ms-1')}>
+                    <Download className="size-3.5" strokeWidth={2.25} />
+                    <span className="max-sm:sr-only">{m.download.eyebrow}</span>
+                  </a>
+                )}
               </div>
             </div>
           </header>
 
           {settingsOpen && <SettingsSheet onClose={() => setSettingsOpen(false)} />}
 
-          <main className="mx-auto w-full max-w-3xl flex-1 px-5 pb-24">
-            {sharedArrival ? (
-              <section className="pt-10 pb-8">
-                <div className="animate-fade-up rounded-[24px] border border-fg/[0.09] bg-ink-900/95 p-5 shadow-[0_12px_34px_color-mix(in_oklab,var(--color-shade)_22%,transparent),inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-6">
-                  <p
-                    className="inline-flex items-center gap-1.5 rounded-full border border-fg/[0.1] bg-fg/[0.05] px-2.5 py-0.5 text-micro font-semibold"
-                    style={{ color: 'var(--signal, var(--color-lime-flash))' }}
-                  >
-                    <LinkIcon className="size-3" />
-                    {m.shared.badge}
-                  </p>
-                  <h1 className="mt-3 font-display text-2xl font-bold text-balance">
-                    {error
-                      ? m.shared.titleError
-                      : sharedArrival.kind === 'q'
-                        ? m.shared.titleQuery
-                        : busy
-                          ? m.shared.titleBusy
-                          : m.shared.titleDefault}
-                  </h1>
-                  <p className="mt-2 text-mini text-ink-300">
-                    {error ? (
-                      m.shared.bodyError
-                    ) : sharedArrival.kind === 'q' ? (
-                      <>
-                        {m.shared.queryBefore}{' '}
-                        <span
-                          className="font-semibold"
-                          style={{ color: 'var(--signal, var(--color-lime-flash))' }}
-                          dir="auto"
-                        >
-                          {m.app.quote(sharedArrival.query)}
-                        </span>{' '}
-                        {m.shared.queryAfter}
-                      </>
-                    ) : (
-                      m.shared.bodyDefault
-                    )}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={leaveSharedArrival}
-                    className="group mt-4 inline-flex items-center gap-1.5 rounded-full border border-fg/[0.14] bg-fg/[0.05] px-4 py-2 text-mini font-medium text-ink-100 transition duration-200 hover:bg-fg/[0.1] active:scale-[0.98]"
-                  >
-                    <Search className="size-3.5" />
-                    {m.shared.searchElse}
-                    <Forward
-                      className={clsx('size-3.5 transition-transform duration-200', forwardNudge)}
-                    />
-                  </button>
-                </div>
-                {error && (
-                  <p
-                    role="alert"
-                    className="mt-4 animate-fade-up rounded-[18px] border border-danger/25 bg-danger/10 px-4 py-3 text-sm text-danger"
-                  >
-                    {apiError(error, m)}
-                  </p>
-                )}
-              </section>
-            ) : (
+          <main className="mx-auto w-full max-w-4xl flex-1 px-5 pb-24 sm:px-8">
+            {arrival ?? (
               <section
                 className={clsx(
                   'transition-[padding] duration-300 ease-out-expo',
-                  landing ? 'pt-8 pb-6 sm:pt-12 sm:pb-8' : 'pt-4 pb-3',
+                  heroOpen ? 'pt-8 pb-6 sm:pt-14 sm:pb-8' : 'pt-4 pb-6',
                 )}
               >
                 <YouTubeDisabledBanner />
-                <Collapsible open={landing}>
-                  <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+                <Collapsible open={heroOpen}>
+                  <div className="flex items-center justify-between gap-8">
                     <div className="min-w-0 flex-1">
-                      <div className="inline-flex animate-fade-up items-center gap-2 rounded-full border border-fg/[0.1] bg-fg/[0.04] px-3 py-1 text-micro font-medium text-ink-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-                        <span
-                          className="size-1.5 rounded-full animate-pulse"
-                          style={{
-                            background: 'var(--signal, var(--color-lime-flash))',
-                            boxShadow:
-                              '0 0 8px color-mix(in srgb, var(--signal, var(--color-lime-flash)) 75%, transparent)',
-                          }}
-                        />
-                        <span>{m.easter.heroBadge}</span>
-                      </div>
-
-                      <h1 className="mt-4 animate-fade-up font-display text-[clamp(2.35rem,6.8vw,4.1rem)] leading-[1.12] font-bold tracking-tight text-balance text-ink-100 [animation-delay:60ms]">
+                      <HeroBadge />
+                      <h1 className="mt-3 animate-fade-up font-display text-[clamp(2.35rem,6.4vw,3.75rem)] leading-[1.12] font-bold tracking-tight text-balance text-ink-100 [animation-delay:60ms] rtl:leading-[1.35] rtl:tracking-normal">
                         {m.hero.titleLine1}
                         <br />
-                        <span className="text-ink-300">{m.hero.titleLine2}</span>
+                        <span className="text-ink-400">{m.hero.titleLine2}</span>
                       </h1>
-
-                      <p className="mt-5 max-w-md animate-fade-up text-body leading-relaxed text-ink-300 [animation-delay:110ms]">
+                      <p className="mt-5 max-w-md animate-fade-up text-body leading-relaxed text-pretty text-ink-300 [animation-delay:110ms]">
                         {m.hero.blurb}
                       </p>
                     </div>
-
-                    {/* Interactive Crate-Digger Matte Vinyl Disc */}
-                    <div className="hidden shrink-0 animate-fade-up md:flex [animation-delay:150ms]">
-                      <HeroVinyl studioMode={studioMode} onPickRecord={(q) => handleSubmit(q)} />
+                    <div className="hidden shrink-0 animate-fade-up md:block [animation-delay:150ms]">
+                      {tape ? (
+                        <HeroCassette busy={busy} onPick={handleSubmit} />
+                      ) : (
+                        <HeroRecord busy={busy} onPick={handleSubmit} />
+                      )}
                     </div>
                   </div>
                 </Collapsible>
@@ -1174,7 +1018,7 @@ function Shell() {
                 <UrlForm
                   className={clsx(
                     'animate-fade-up transition-[margin] duration-300 ease-out-expo [animation-delay:180ms]',
-                    landing && 'mt-8',
+                    heroOpen && 'mt-8',
                   )}
                   loading={busy}
                   onSubmit={handleSubmit}
@@ -1184,9 +1028,9 @@ function Shell() {
                 />
 
                 <Collapsible open={landing}>
-                  <p className="mt-3.5 pb-1 animate-fade-up text-mini text-ink-400 [animation-delay:220ms]">
+                  <p className="hidden pt-2 text-mini text-ink-400 pointer-fine:block">
                     {m.hero.shortcutBefore}{' '}
-                    <kbd className="rounded-md border border-fg/[0.12] bg-fg/[0.05] px-1.5 py-0.5 font-mono text-micro text-ink-200">
+                    <kbd className="rounded-ctl bg-fg/[0.07] px-1.5 py-0.5 font-sans text-micro text-ink-200">
                       /
                     </kbd>{' '}
                     {m.hero.shortcutAfter}
@@ -1197,52 +1041,21 @@ function Shell() {
                     onClear={() => setRecent(clearRecentSearches())}
                   />
                 </Collapsible>
-
-                {error && (
-                  <p
-                    role="alert"
-                    className="mt-4 animate-fade-up rounded-[18px] border border-danger/25 bg-danger/10 px-4 py-3 text-sm text-danger"
-                  >
-                    {apiError(error, m)}
-                  </p>
-                )}
               </section>
             )}
+            {error && <ErrorNote error={error} />}
 
             {landing && !isLocal() && <DownloadPromo />}
 
-            {busy && <CollectionSkeleton />}
-            {!busy && view && (
-              <div key={viewKey} className="animate-fade-up">
-                {previous && (
-                  <button
-                    type="button"
-                    onClick={goBack}
-                    className="group mb-3 inline-flex items-center gap-1.5 rounded-full border border-fg/[0.08] bg-fg/[0.04] px-3 py-1.5 text-mini font-medium text-ink-300 transition hover:bg-fg/[0.09] hover:text-ink-100 active:scale-[0.98]"
-                  >
-                    <Back className={clsx('size-4 transition-transform duration-200', backNudge)} />
-                    {backLabel(previous.type, m)}
-                  </button>
-                )}
-                {view.type === 'search' && (
-                  <SearchResults
-                    query={view.query}
-                    results={view.results}
-                    hasMore={view.hasMore}
-                    loadingMore={loadingMore}
-                    onLoadMore={loadMore}
-                    onPick={handlePick}
-                  />
-                )}
-                {view.type === 'artist' && <ArtistView artist={view.artist} onPick={handlePick} />}
-                {view.type === 'collection' && (
-                  <CollectionView key={view.url} url={view.url} collection={view.collection} />
-                )}
+            {previous && !busy && (
+              <div className="mb-4">
+                <BackButton label={backLabel(previous.type, m)} onClick={goBack} />
               </div>
             )}
+            {!(heroOpen && busy) && viewBody}
           </main>
 
-          <footer className="mx-auto w-full max-w-3xl px-5 py-6 shrink-0 border-t border-fg/[0.06]">
+          <footer className="mx-auto w-full max-w-4xl shrink-0 px-5 py-6 sm:px-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div
                 dir="ltr"
@@ -1290,8 +1103,6 @@ function Shell() {
                   Contributors
                 </a>
               </div>
-
-              <BpmTapper />
             </div>
           </footer>
         </div>

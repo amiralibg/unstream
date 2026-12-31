@@ -27,7 +27,7 @@ import threading
 import time
 import urllib.request
 import zlib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -128,6 +128,12 @@ def configure(value: str) -> str:
 
 def setting() -> str:
     return _setting
+
+
+def proxy_generation() -> int:
+    """Changes whenever the proxy setting does: a new route out, and so a new
+    address as far as any service is concerned."""
+    return _proxy_gen
 
 
 try:
@@ -429,9 +435,14 @@ def fetch_bytes(
     headers: dict[str, str] | None = None,
     timeout: float = 15.0,
     max_redirects: int = 5,
+    *,
+    fresh: bool = False,
 ) -> bytes:
     """Pooled HTTP/1.1 GET with keep-alive, gzip decompression, redirects and
-    live proxy routing. Raises HTTPError / URLError like urllib.request.urlopen."""
+    live proxy routing. Raises HTTPError / URLError like urllib.request.urlopen.
+
+    `fresh` skips the idle pool: a retry after a stall must not be handed
+    another socket that went quiet for the same reason."""
     current_url = url
     for _ in range(max_redirects + 1):
         parts = urlsplit(current_url)
@@ -453,7 +464,11 @@ def fetch_bytes(
         # Retry once transparently if a reused keep-alive socket went stale.
         for attempt in (0, 1):
             gen = _proxy_gen
-            conn, reused, is_fwd = _acquire_conn(key, timeout)
+            if fresh:
+                conn, is_fwd = _make_connection(scheme, host, port, proxy, timeout)
+                reused = False
+            else:
+                conn, reused, is_fwd = _acquire_conn(key, timeout)
             try:
                 target = (
                     current_url
@@ -511,6 +526,76 @@ def fetch_bytes(
         else:
             raise URLError("Connection failed")
     raise URLError("Too many redirects")
+
+
+# --------------------------------------------------------------------------
+# Fetching over a connection that stalls
+
+# Enough for every download worker to have its segments in flight, with room
+# for the duplicates a stall starts.
+_race_pool = ThreadPoolExecutor(max_workers=64, thread_name_prefix="net-race")
+
+# Answers worth asking for again. Any other 4xx is the server's final word.
+_RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
+
+
+def fetch_steady(
+    url: str,
+    headers: dict[str, str] | None = None,
+    *,
+    timeout: float = 12.0,
+    hedge_after: float = 2.5,
+    attempts: int = 4,
+) -> bytes:
+    """`fetch_bytes` for a network that drops and stalls.
+
+    A connection through a VPN or a filtered network does not usually fail; it
+    goes quiet, and waiting out the full timeout is what made one lost packet
+    cost fifteen seconds. So when an answer has not arrived after
+    `hedge_after` seconds a second request starts on a new connection, and
+    whichever finishes first wins. An attempt that fails outright is replaced
+    at once, after a short pause that lets a DNS or VPN blip pass.
+
+    Only for GETs that are safe to repeat, which is every one made here.
+    """
+    started = 0
+    running: set[Future] = set()
+    last: Exception | None = None
+    pause = 0.0
+    deadline = time.monotonic() + timeout * 2.5
+
+    def attempt(delay: float, fresh: bool) -> bytes:
+        if delay:
+            time.sleep(delay)
+        return fetch_bytes(url, headers, timeout, fresh=fresh)
+
+    while True:
+        if started < attempts and time.monotonic() < deadline:
+            running.add(_race_pool.submit(attempt, pause, started > 0))
+            started += 1
+            pause = 0.0
+        if not running:
+            raise last or URLError("Connection failed")
+        more_to_start = started < attempts
+        # Each further duplicate waits longer: slow is not the same as stuck,
+        # and doubling the load on a slow line makes it slower.
+        done, _ = wait(
+            running,
+            timeout=hedge_after * started if more_to_start else timeout,
+            return_when=FIRST_COMPLETED,
+        )
+        for future in done:
+            running.discard(future)
+            try:
+                return future.result()
+            except HTTPError as exc:
+                if exc.code not in _RETRY_STATUS:
+                    raise
+                last, pause = exc, 0.4 * started
+            except OSError as exc:
+                last, pause = exc, 0.3 * started
+        if not done and not more_to_start:
+            raise last or URLError(TimeoutError("timed out"))
 
 
 # --------------------------------------------------------------------------
@@ -590,11 +675,19 @@ def _soundcloud_api() -> None:
     soundcloud._api("/search/tracks", q="music", limit=1)
 
 
+def _youtube_plays() -> None:
+    # YouTube's own "am I online" address answers everybody, including the VPN
+    # exits it will not play a single song to. Green here has to mean songs.
+    from . import ytdlp
+
+    ytdlp.check_access()
+
+
 SERVICES = (
     ("deezer", "https://api.deezer.com/genre/0"),
     ("itunes", "https://itunes.apple.com/search?term=music&limit=1"),
     ("soundcloud", _soundcloud_api),
-    ("youtube", "https://www.youtube.com/generate_204"),
+    ("youtube", _youtube_plays),
 )
 
 
@@ -641,6 +734,10 @@ def _check_one(name: str, target) -> dict:
     except Exception as exc:  # noqa: BLE001 — every failure is a finding here
         # Providers wrap what urllib raised; the cause is the useful part.
         cause = exc if isinstance(exc, URLError) else (exc.__cause__ or exc)
+        if isinstance(cause, PermissionError) and error_kind(str(cause)) == "bot_check":
+            result["error"] = "bot_check"
+            result["ms"] = int((time.monotonic() - started) * 1000)
+            return result
         if isinstance(cause, HTTPError):
             # Reached the service, which then said no — a region or VPN
             # address block, usually.
@@ -712,6 +809,6 @@ def error_kind(message: str | None) -> str | None:
         return "network"
     if "ffmpeg" in text:
         return "encoding"
-    if "no results found" in text or "no audio file" in text or "no video formats" in text:
+    if "no full-length match" in text or "no results found" in text or "no audio file" in text or "no video formats" in text:
         return "not_found"
     return "other"

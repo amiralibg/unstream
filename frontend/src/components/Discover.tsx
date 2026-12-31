@@ -16,13 +16,15 @@ import {
 import { useCoverColor } from '../lib/coverColor'
 import { useLocale } from '../lib/i18n'
 import { useListeningHistory } from '../lib/listening'
-import { EASE_OUT, SPRING_SNAPPY } from '../lib/motion'
+import { EASE_OUT } from '../lib/motion'
 import { useEdition } from '../lib/useEdition'
 import { usePlayer } from '../lib/player'
 import { recommendationQueueItem, useAddToPlaylist } from '../lib/playlists'
 import type { DiscoveryAlbum } from '../lib/api'
 import { Artwork } from './Artwork'
+import { buttonStyle } from './DesktopPage'
 import { ListeningMap } from './ListeningMap'
+import { Segmented } from './Segmented'
 import './discover.css'
 
 const QUICK_ARTISTS = [
@@ -64,7 +66,7 @@ function DailyPickCard({
         <span className="vinyl-peek" aria-hidden="true" />
         <Artwork
           className="relative z-10 aspect-square w-full shadow-[0_14px_34px_rgba(0,0,0,0.55)]"
-          rounded="rounded-[14px]"
+          rounded="rounded-btn"
           src={album.cover_url ?? undefined}
         />
       </span>
@@ -237,33 +239,22 @@ export default function Discover({
         <header>
           <h1>{m.desktopNav.discover}</h1>
           <div className="header-actions">
-            <nav className="segment-nav" aria-label={m.desktopNav.discover}>
-              <button type="button" aria-pressed={!galaxy} onClick={() => setGalaxy(false)}>
-                {!galaxy && (
-                  <motion.span
-                    layoutId="discover-tab-pill"
-                    className="tab-pill"
-                    transition={reduced ? { duration: 0.12 } : SPRING_SNAPPY}
-                  />
-                )}
-                <span>{t.personal}</span>
-              </button>
-              <button type="button" aria-pressed={galaxy} onClick={() => setGalaxy(true)}>
-                {galaxy && (
-                  <motion.span
-                    layoutId="discover-tab-pill"
-                    className="tab-pill"
-                    transition={reduced ? { duration: 0.12 } : SPRING_SNAPPY}
-                  />
-                )}
-                <Orbit size={15} />
-                <span>{t.galaxy}</span>
-              </button>
-            </nav>
+            <Segmented
+              label={m.desktopNav.discover}
+              value={galaxy ? 'galaxy' : 'personal'}
+              onChange={(next) => setGalaxy(next === 'galaxy')}
+              options={[
+                { value: 'personal', content: t.personal },
+                { value: 'galaxy', content: t.galaxy },
+              ]}
+            />
             <button
-              className="quiet"
+              type="button"
+              className={buttonStyle.icon}
+              style={{ minHeight: 0 }}
               aria-expanded={controls}
               aria-label={t.record}
+              title={t.record}
               onClick={() => setControls(!controls)}
             >
               <SlidersHorizontal size={17} />
@@ -394,7 +385,7 @@ export default function Discover({
                 </div>
                 <div className="sleeves mt-8">
                   {Array.from({ length: 5 }, (_, i) => (
-                    <div key={i} className="shimmer aspect-square rounded-[16px]" />
+                    <div key={i} className="shimmer aspect-square rounded-btn" />
                   ))}
                 </div>
               </div>
@@ -445,7 +436,7 @@ export default function Discover({
                         <span className="vinyl-peek" aria-hidden="true" />
                         <Artwork
                           className="relative z-10 aspect-square w-full shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
-                          rounded="rounded-[14px]"
+                          rounded="rounded-btn"
                           src={a.cover_url ?? undefined}
                         />
                       </span>
@@ -494,7 +485,7 @@ export default function Discover({
                       aria-current={playing && current?.id === x.id}
                       onClick={() => playQueue(queue, i)}
                     >
-                      <Artwork className="size-11" src={x.coverUrl} />
+                      <Artwork className="size-10" src={x.coverUrl} flight={x.id} />
                       <span className="listen-meta">
                         <strong dir="auto">{x.title}</strong>
                         <bdi>{x.artist}</bdi>

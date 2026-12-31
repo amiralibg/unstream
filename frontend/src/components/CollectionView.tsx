@@ -8,7 +8,6 @@ import {
   Link2,
   ListPlus,
   LoaderCircle,
-  Music2,
   Pause,
   Play,
   X,
@@ -25,16 +24,19 @@ import {
 import { isDesktop, openFolder, revealFile } from '../lib/desktop'
 import { useCoverColor } from '../lib/coverColor'
 import { useDownloads } from '../lib/downloads'
-import { faNumerals, useMessages, useStartAlign } from '../lib/i18n'
+import { faNumerals, useLocale, useMessages, useStartAlign } from '../lib/i18n'
 import { useOptionalPlayer } from '../lib/player'
 import { streamQueueItem, useAddToPlaylist } from '../lib/playlists'
 import { useToast } from '../lib/toast'
 import { useVirtualRows } from '../lib/virtual'
+import { Artwork } from './Artwork'
+import { buttonStyle } from './DesktopPage'
 import { LyricsSheet } from './LyricsSheet'
 import { SongMenu } from './SongMenu'
 import { TrackRow } from './TrackRow'
+import './record.css'
 
-const COLLECTION_ROW_HEIGHT = 65
+const COLLECTION_ROW_HEIGHT = 56
 const VIRTUALIZE_THRESHOLD = 40
 
 interface Props {
@@ -140,6 +142,7 @@ export function CollectionView({ url, collection }: Props) {
   // ZIP covers one job on the web; on desktop the files are already on disk so
   // we offer "Open folder" instead of creating a redundant archive.
   const desktop = isDesktop()
+  const { dir } = useLocale()
   const ambient = useCoverColor(collection.cover_url, url)
   const zipEntry = [...entries].reverse().find((e) => (e.job?.done ?? 0) > 0)
   const shouldVirtualize = collection.tracks.length > VIRTUALIZE_THRESHOLD
@@ -149,38 +152,42 @@ export function CollectionView({ url, collection }: Props) {
   })
 
   return (
-    <section className="overflow-hidden rounded-panel border border-ink-700 bg-ink-900">
+    <section>
       <div
-        className="flex flex-wrap items-center gap-5 border-b border-ink-800 p-5 sm:p-6 transition-[background] duration-500"
+        className="mb-2 flex flex-wrap items-center gap-5 rounded-panel p-5 transition-[background] duration-500 sm:p-6"
         style={
           ambient
             ? {
-                background: `radial-gradient(ellipse 75% 130% at 15% 0%, color-mix(in srgb, ${ambient.primary} 28%, transparent), transparent 72%)`,
+                background: `radial-gradient(ellipse 75% 130% at ${dir === 'rtl' ? '85%' : '15%'} 0%, color-mix(in srgb, ${ambient.primary} 28%, transparent), transparent 72%)`,
               }
             : undefined
         }
       >
-        {collection.cover_url ? (
-          <img
-            src={collection.cover_url}
-            alt=""
-            className="size-20 rounded-btn object-cover ring-1 ring-ink-700 sm:size-24"
+        <div
+          className="sleeve size-24 sm:size-28"
+          data-spinning={running || (collectionPlaying && player.playing)}
+        >
+          <span className="sleeve-record" aria-hidden="true">
+            <span className="sleeve-spin">
+              {collection.cover_url && <img src={collection.cover_url} alt="" />}
+            </span>
+          </span>
+          <Artwork
+            src={collection.cover_url ?? undefined}
+            hasCover={Boolean(collection.cover_url)}
+            rounded="rounded-btn"
+            className="size-full shadow-[4px_0_14px_rgb(0_0_0/0.25)]"
+            iconClassName="size-8"
           />
-        ) : (
-          <div className="grid size-20 place-items-center rounded-btn bg-ink-800 ring-1 ring-ink-700 sm:size-24">
-            <Music2 className="size-8 text-ink-400" />
-          </div>
-        )}
+        </div>
 
         {/* basis keeps the title from being crushed on phones — the buttons
             wrap to their own row instead of truncating the name */}
         <div className="min-w-0 grow basis-40">
-          <span className="text-micro font-semibold text-lime-flash">
-            {m.collection.kinds[collection.kind]}
-          </span>
+          <span className="text-micro text-ink-400">{m.collection.kinds[collection.kind]}</span>
           <h2
             className={clsx(
-              'mt-1 truncate font-display text-2xl font-bold',
+              'mt-0.5 truncate font-display text-title font-bold',
               faNumerals(collection.name),
               startAlign,
             )}
@@ -213,7 +220,7 @@ export function CollectionView({ url, collection }: Props) {
                 aria-label={
                   collectionPlaying && player.playing ? m.player.pause : m.player.playFull
                 }
-                className="grid size-10 place-items-center rounded-btn bg-lime-flash text-lime-ink transition duration-200 hover:bg-lime-soft active:scale-95"
+                className={buttonStyle.round}
               >
                 {collectionPlaying && player.playing ? (
                   <Pause className="size-4 fill-current" />
@@ -232,7 +239,7 @@ export function CollectionView({ url, collection }: Props) {
                 }
                 title={m.playlists.addAllTo}
                 aria-label={m.playlists.addAllTo}
-                className="grid size-10 place-items-center rounded-btn border border-ink-600 text-ink-300 transition duration-200 hover:border-ink-400 hover:text-ink-100 active:scale-95 disabled:opacity-50"
+                className={buttonStyle.icon}
               >
                 {saveAsPlaylist.isPending ? (
                   <LoaderCircle className="size-4 animate-spin" />
@@ -246,7 +253,7 @@ export function CollectionView({ url, collection }: Props) {
             onClick={copyLink}
             title={m.collection.copy}
             aria-label={m.collection.copyShort}
-            className="grid size-10 place-items-center rounded-btn border border-ink-600 text-ink-300 transition duration-200 hover:border-ink-400 hover:text-ink-100 active:scale-95"
+            className={buttonStyle.icon}
           >
             {copied ? (
               <Check className="size-4 animate-pop text-lime-flash" />
@@ -263,18 +270,14 @@ export function CollectionView({ url, collection }: Props) {
                   if (firstDone?.path) void revealFile(firstDone.path)
                   else if (zipEntry.job?.dir) void openFolder(zipEntry.job.dir)
                 }}
-                className="flex animate-pop items-center gap-1.5 rounded-btn border border-ink-600 px-4 py-2.5 text-mini font-medium text-ink-100 transition duration-200 hover:border-lime-flash/50 hover:text-lime-flash active:scale-[0.98]"
+                className={buttonStyle.quiet}
               >
                 <FolderOpen className="size-4" />
                 {m.dock.openFolder}
               </button>
             ) : (
               (zipEntry.job?.total ?? zipEntry.tracks.length) > 1 && (
-                <a
-                  href={jobZipUrl(zipEntry.jobId)}
-                  download
-                  className="flex animate-pop items-center gap-1.5 rounded-btn border border-ink-600 px-4 py-2.5 text-mini font-medium text-ink-100 transition duration-200 hover:border-ink-400 active:scale-[0.98]"
-                >
+                <a href={jobZipUrl(zipEntry.jobId)} download className={buttonStyle.quiet}>
                   <Archive className="size-4" />
                   ZIP ({m.app.num(zipEntry.job!.done)})
                 </a>
@@ -286,18 +289,14 @@ export function CollectionView({ url, collection }: Props) {
                 onClick={clearSelection}
                 title={m.collection.clearSelection}
                 aria-label={m.collection.clearSelection}
-                className="grid size-10 place-items-center rounded-btn border border-ink-600 text-ink-300 transition duration-200 hover:border-ink-400 hover:text-ink-100 active:scale-95"
+                className={buttonStyle.icon}
               >
                 <X className="size-4" />
               </button>
               <button
                 onClick={() => startSelected.mutate([...selected])}
                 disabled={startSelected.isPending}
-                className={clsx(
-                  'flex animate-pop items-center gap-1.5 rounded-btn bg-lime-flash px-4 py-2.5 text-mini font-medium text-lime-ink',
-                  'transition duration-200 hover:bg-lime-soft active:scale-[0.98]',
-                  'disabled:cursor-not-allowed disabled:opacity-50',
-                )}
+                className={buttonStyle.primary}
               >
                 {startSelected.isPending ? (
                   <LoaderCircle className="size-4 animate-spin" />
@@ -312,11 +311,7 @@ export function CollectionView({ url, collection }: Props) {
               <button
                 onClick={() => start.mutate()}
                 disabled={start.isPending || running}
-                className={clsx(
-                  'flex items-center gap-1.5 rounded-btn bg-lime-flash px-4 py-2.5 text-mini font-medium text-lime-ink',
-                  'transition duration-200 hover:bg-lime-soft active:scale-[0.98]',
-                  'disabled:cursor-not-allowed disabled:opacity-50',
-                )}
+                className={buttonStyle.primary}
               >
                 {running || start.isPending ? (
                   <>
@@ -350,7 +345,7 @@ export function CollectionView({ url, collection }: Props) {
           row — left at py-2 it would reach past the divider and swallow taps
           meant for the first track's buttons. */}
       {collection.tracks.length > 1 && (
-        <div className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-950/50 px-5 py-3 sm:py-2">
+        <div className="flex items-center justify-between gap-3 px-2.5 py-3 sm:py-2">
           {/* min-w-0 lets this shrink instead of shoving the action out of the
               row; the action itself never wraps, so "Select all" can't break
               across two lines the way it did at phone width. */}
@@ -370,7 +365,7 @@ export function CollectionView({ url, collection }: Props) {
           </span>
           <button
             onClick={selected.size === collection.tracks.length ? clearSelection : selectAll}
-            className="tap-target shrink-0 text-xs font-medium whitespace-nowrap text-lime-flash transition hover:text-lime-soft"
+            className="tap-target shrink-0 text-mini font-medium whitespace-nowrap text-ink-300 transition hover:text-ink-100"
           >
             {selected.size === collection.tracks.length
               ? m.collection.clearAll
@@ -399,6 +394,7 @@ export function CollectionView({ url, collection }: Props) {
                     key={`${track.id}-${index}`}
                     style={{ height: COLLECTION_ROW_HEIGHT }}
                     index={index + 1}
+                    flight={player ? streamQueueItem(track).id : undefined}
                     track={track}
                     jobId={tj?.jobId ?? null}
                     state={tj?.state}
@@ -430,7 +426,7 @@ export function CollectionView({ url, collection }: Props) {
                         <SongMenu
                           songs={() => [trackInput(track)]}
                           items={() => [streamQueueItem(track)]}
-                          className="tap-target grid size-8 shrink-0 place-items-center rounded-ctl border border-ink-700 text-ink-400 transition duration-200 hover:border-lime-flash/50 hover:text-lime-flash active:scale-90 pointer-fine:opacity-60 pointer-fine:group-hover:opacity-100"
+                          className="tap-target grid size-9 shrink-0 place-items-center rounded-full text-ink-400 transition-[background-color,color,opacity] duration-150 hover:bg-fg/[0.08] hover:text-ink-100 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
                         />
                       ) : undefined
                     }
@@ -450,6 +446,7 @@ export function CollectionView({ url, collection }: Props) {
                 key={`${track.id}-${index}`}
                 style={{ '--i': index } as CSSProperties}
                 index={index + 1}
+                flight={player ? streamQueueItem(track).id : undefined}
                 track={track}
                 jobId={tj?.jobId ?? null}
                 state={tj?.state}
@@ -483,7 +480,7 @@ export function CollectionView({ url, collection }: Props) {
                     <SongMenu
                       songs={() => [trackInput(track)]}
                       items={() => [streamQueueItem(track)]}
-                      className="tap-target grid size-8 shrink-0 place-items-center rounded-ctl border border-ink-700 text-ink-400 transition duration-200 hover:border-lime-flash/50 hover:text-lime-flash active:scale-90 pointer-fine:opacity-60 pointer-fine:group-hover:opacity-100"
+                      className="tap-target grid size-9 shrink-0 place-items-center rounded-full text-ink-400 transition-[background-color,color,opacity] duration-150 hover:bg-fg/[0.08] hover:text-ink-100 pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
                     />
                   ) : undefined
                 }
@@ -494,7 +491,7 @@ export function CollectionView({ url, collection }: Props) {
       )}
 
       {allFinished && (
-        <p className="flex animate-fade-up items-center gap-2 border-t border-ink-800 px-5 py-3.5 text-mini text-ink-300">
+        <p className="flex animate-fade-up items-center gap-2 px-2.5 py-3.5 text-mini text-ink-300">
           <Check className="size-4 shrink-0 text-lime-flash" />
           {m.collection.finished(doneTotal, queuedTotal)}
           {failedTotal > 0 && (
