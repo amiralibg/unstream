@@ -220,7 +220,7 @@ export function CollectionView({ url, collection }: Props) {
                 aria-label={
                   collectionPlaying && player.playing ? m.player.pause : m.player.playFull
                 }
-                className={clsx(buttonStyle.primary, 'w-9 px-0')}
+                className={buttonStyle.round}
               >
                 {collectionPlaying && player.playing ? (
                   <Pause className="size-4 fill-current" />

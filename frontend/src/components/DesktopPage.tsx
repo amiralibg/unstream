@@ -66,9 +66,12 @@ export function EmptyState({
 const button =
   'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full text-mini font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45'
 
-/** The three buttons there are. One primary per view. */
+/** The buttons there are. One primary per view; `round` is the same button
+ *  when all it holds is an icon, and is its own entry because padding added
+ *  here cannot be taken off again by a class at the call site. */
 export const buttonStyle = {
   primary: `${button} bg-lime-flash px-4 font-semibold text-lime-ink hover:bg-lime-soft`,
+  round: `${button} w-9 bg-lime-flash text-lime-ink hover:bg-lime-soft`,
   quiet: `${button} bg-fg/[0.06] px-4 text-ink-200 hover:bg-fg/[0.1] hover:text-ink-100`,
   icon: `${button} w-9 text-ink-300 hover:bg-fg/[0.08] hover:text-ink-100`,
 }
