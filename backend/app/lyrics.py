@@ -696,6 +696,11 @@ def _fetch_lyrics_ovh(artist: str, title: str) -> Lyrics | None:
     right answer from a confident wrong one. Only reached once the two
     catalogs that *can* be checked have both said no.
     """
+    # Measured in docs/DESIGN.md: lyrics.ovh never answers Arabic/Persian-script
+    # queries and times out at the full REQUEST_TIMEOUT (5s), which stalled
+    # downloads and tripped its circuit breaker for English tracks too.
+    if _ARABIC_RUN_RE.search(artist) or _ARABIC_RUN_RE.search(title):
+        return None
     for candidate_artist in dict.fromkeys([_primary_artist(artist), artist]):
         if not candidate_artist:
             continue
@@ -715,6 +720,10 @@ def _fetch_lyrics_ovh(artist: str, title: str) -> Lyrics | None:
 
 def _fetch_lrclib(artist: str, title: str, album: str, duration_s: float) -> Lyrics | None:
     """LRCLIB, asked up to MAX_VARIANTS ways. The only source with synced LRC."""
+    # LRCLIB only indexes romanized titles; pure Arabic/Persian-script titles
+    # with no Latin characters never match and only add 1-2s of latency.
+    if _ARABIC_RUN_RE.search(title) and not _LATIN_RE.search(title):
+        return None
     # The /get endpoint keys on all four fields and rejects a missing duration,
     # so without one we go straight to the fuzzy search.
     if duration_s:

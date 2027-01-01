@@ -617,7 +617,7 @@ def _find_lyrics(track: Track) -> lyrics.Lyrics | None:
 # How long a finished song waits for its lyrics. They start loading with the
 # audio, so they are nearly always there first; past this the song is worth
 # more than the words, which the app looks up again when someone opens them.
-_LYRICS_PATIENCE = 6.0
+_LYRICS_PATIENCE = 1.5
 
 
 def _settled(future: Future | None, timeout: float):
