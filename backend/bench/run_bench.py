@@ -581,7 +581,7 @@ for idx, s in enumerate(songs_raw):
         right_len = (abs(actual_s - expected_s) <= 30.0) if (actual_s and expected_s) else full_len
         size = path.stat().st_size
         url = chosen["url"] or ""
-        host = "youtube" if "youtu" in url else ("soundcloud" if "soundcloud" in url else ("other" if url else "none"))
+        host = "youtube" if "youtu" in url else ("soundcloud" if "soundcloud" in url else ("audius" if "audius" in url else ("other" if url else "none")))
         rows.append({{
             "id": s["id"],
             "category": s["category"],

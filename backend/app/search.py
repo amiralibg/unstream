@@ -242,7 +242,9 @@ def warm() -> None:
 
     for task in (
         lambda: deezer._get("/genre/0"),
+        lambda: itunes._get("/search", term="music", media="music", entity="song", limit=1),
         lambda: soundcloud._api("/search/tracks", q="music", limit=1),
+        ytdlp._visitor_data,
         ytdlp.load,
         ytdlp.probe,
     ):

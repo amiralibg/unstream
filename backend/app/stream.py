@@ -294,6 +294,11 @@ def _find(track: Track) -> Source:
         return _first_that_opens(track, [c for c in found if c.score < matching.STRONG])
     except Exception as exc:  # noqa: BLE001
         last = last or exc
+    if not found:
+        try:
+            return _first_that_opens(track, sources.on_audius(track))
+        except Exception as exc:  # noqa: BLE001
+            last = last or exc
     raise StreamError(f"Could not find this song to play: {last}")
 
 
@@ -345,8 +350,19 @@ class Relay:
 
 
 def _open(source: Source, byte_range: str):
-    request = urllib.request.Request(source.url, headers={**source.headers, "Range": byte_range})
-    return urllib.request.urlopen(request, timeout=20)
+    last: OSError | None = None
+    for attempt in (0, 1):
+        request = urllib.request.Request(source.url, headers={**source.headers, "Range": byte_range})
+        try:
+            return urllib.request.urlopen(request, timeout=20)
+        except urllib.error.HTTPError:
+            raise
+        except OSError as exc:
+            last = exc
+            if attempt == 0:
+                continue
+            raise
+    raise last  # pragma: no cover
 
 
 def _from_file(source: Source, byte_range: str) -> Relay:
@@ -440,8 +456,11 @@ def _whole_file(song: media.Song) -> Source:
         raw = song.write_to(out.with_name(f"whole.{threading.get_ident()}.part"))
         temp = out.with_name(f"whole.{threading.get_ident()}.{song.playlist.ext}")
         try:
-            downloader.remux(raw, temp)
-            os.replace(temp, out)
+            if song.playlist.ranges or len(song.playlist.parts) == 1:
+                os.replace(raw, out)
+            else:
+                downloader.remux(raw, temp)
+                os.replace(temp, out)
         except downloader.DownloadError as exc:
             raise StreamError(str(exc)) from exc
         finally:
@@ -455,7 +474,7 @@ def open_relay(track: Track, range_header: str | None, *, hls: bool = True) -> R
     byte_range = _bounded(range_header)
     source = resolve(track)
     if source.song is not None:
-        if hls:
+        if hls and not source.song.playlist.ranges and len(source.song.playlist.parts) > 1:
             return _slice(_playlist(source.song), "application/vnd.apple.mpegurl", range_header)
         try:
             source = _whole_file(source.song)

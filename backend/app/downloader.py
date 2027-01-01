@@ -382,6 +382,17 @@ def _download_song(
     should_cancel: Callable[[], bool] | None,
 ) -> Path:
     """A song arriving in segments, into `dest` at `quality`."""
+    ext = song.playlist.ext
+    cached_whole = media.CACHE_DIR / song.id / f"whole.{ext}"
+    if quality == ORIGINAL and cached_whole.is_file():
+        _stop_if_cancelled(should_cancel)
+        out = _with_ext(dest, ext)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(cached_whole, out)
+        if on_progress:
+            on_progress(1.0)
+        return out
+
     raw = song.write_to(
         _with_ext(dest, "part"), on_progress, lambda: _stop_if_cancelled(should_cancel)
     )
@@ -389,9 +400,21 @@ def _download_song(
         if quality != ORIGINAL:
             out = _with_ext(dest, "mp3")
             _ffmpeg_convert(raw, out, quality)
+        elif song.playlist.ranges or len(song.playlist.parts) == 1:
+            # Progressive file fetched in byte ranges (e.g. Audius MP3): already
+            # a contiguous container, no fragmented-MP4 remux required.
+            out = _with_ext(dest, ext)
+            raw.replace(out)
         else:
-            out = _with_ext(dest, song.playlist.ext)
+            out = _with_ext(dest, ext)
             remux(raw, out)
+            try:
+                cached_whole.parent.mkdir(parents=True, exist_ok=True)
+                tmp_whole = cached_whole.with_name(f"whole.{threading.get_ident()}.tmp")
+                shutil.copyfile(out, tmp_whole)
+                tmp_whole.replace(cached_whole)
+            except OSError:
+                pass  # cache write is best-effort
     finally:
         raw.unlink(missing_ok=True)
     _stop_if_cancelled(should_cancel)
