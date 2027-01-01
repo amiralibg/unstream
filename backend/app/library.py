@@ -18,6 +18,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import stat as stat_mod
 import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -63,10 +64,18 @@ class LibraryTrack:
         return asdict(self)
 
 
-# Hash → absolute path, swapped atomically on every scan so concurrent
+# Hash → absolute path string, swapped atomically on every scan so concurrent
 # cover/stream requests never observe a cleared half-built index.
 _index_lock = threading.Lock()
 _index: dict[str, Path] = {}
+# Hash → posix path relative to the scanned root (O(1) lookup for playlists).
+_rel_index: dict[str, str] = {}
+# Relative posix path → sha1 hex id (avoids re-hashing unchanged paths).
+_id_memo: dict[str, str] = {}
+# Monotonic generation bumped whenever the scanned track set or any file changes.
+_scan_gen = 0
+_last_scan_sig: tuple[str, tuple[tuple[str, int, int, bool], ...]] | None = None
+_last_scan_tracks: list[LibraryTrack] = []
 
 # Absolute path → (mtime_ns, size, title, artist, album, duration_ms,
 # has_lyrics, has_cover). Backed by SQLite so cold restarts don't re-open
@@ -172,13 +181,29 @@ def _persist_tags(root_key: str, upserts: list[tuple], removed: list[str]) -> No
             pass
 
 
+def _rel_hash(rel: str) -> str:
+    hit = _id_memo.get(rel)
+    if hit is not None:
+        return hit
+    digest = hashlib.sha1(rel.encode("utf-8")).hexdigest()
+    if len(_id_memo) > MAX_FILES * 2:
+        _id_memo.clear()
+    _id_memo[rel] = digest
+    return digest
+
+
 def _file_id_resolved(resolved_root: Path, resolved_path: Path) -> str:
     rel = resolved_path.relative_to(resolved_root).as_posix()
-    return hashlib.sha1(rel.encode("utf-8")).hexdigest()
+    return _rel_hash(rel)
 
 
 def _file_id(root: Path, path: Path) -> str:
     return _file_id_resolved(root.resolve(), path.resolve())
+
+
+def scan_generation() -> int:
+    """Changes whenever `scan()` observes a new, removed, or modified file."""
+    return _scan_gen
 
 
 def _raw_text(tags, *keys: str) -> str:
@@ -243,7 +268,43 @@ def _has_cover(raw) -> bool:
         return False
 
 
-def _read_tags(path: Path) -> tuple[str, str, str, int, bool, bool]:
+_MUTAGEN_BY_EXT: dict[str, object] | None = None
+
+
+def _open_mutagen(path: Path):
+    """Open `path` directly with the container's mutagen class by extension,
+    avoiding MutagenFile's multi-format header scoring on every file, with
+    MutagenFile fallback if the extension lies."""
+    global _MUTAGEN_BY_EXT
+    from mutagen import File as MutagenFile
+
+    if _MUTAGEN_BY_EXT is None:
+        from mutagen.flac import FLAC
+        from mutagen.mp3 import MP3
+        from mutagen.mp4 import MP4
+        from mutagen.oggopus import OggOpus
+        from mutagen.oggvorbis import OggVorbis
+        from mutagen.wave import WAVE
+
+        _MUTAGEN_BY_EXT = {
+            ".mp3": MP3,
+            ".m4a": MP4,
+            ".mp4": MP4,
+            ".flac": FLAC,
+            ".ogg": OggVorbis,
+            ".opus": OggOpus,
+            ".wav": WAVE,
+        }
+    cls = _MUTAGEN_BY_EXT.get(path.suffix.lower())
+    if cls is not None:
+        try:
+            return cls(path)
+        except Exception:
+            pass
+    return MutagenFile(path)
+
+
+def _read_tags(path: Path, *, has_sidecar: bool | None = None) -> tuple[str, str, str, int, bool, bool]:
     """Best-effort (title, artist, album, duration_ms, has_lyrics, has_cover)
     in a single MutagenFile open.
 
@@ -255,9 +316,7 @@ def _read_tags(path: Path) -> tuple[str, str, str, int, bool, bool]:
     duration_ms = 0
     has_lyrics = has_cover = False
     try:
-        from mutagen import File as MutagenFile
-
-        raw = MutagenFile(path)
+        raw = _open_mutagen(path)
         if raw is not None:
             info = getattr(raw, "info", None)
             if info is not None:
@@ -279,8 +338,11 @@ def _read_tags(path: Path) -> tuple[str, str, str, int, bool, bool]:
     # A sidecar .lrc counts as lyrics even when the container carries none —
     # it is what the karaoke view actually wants, and wav/aac can't hold a
     # USLT frame at all.
-    if not has_lyrics and _sidecar(path) is not None:
-        has_lyrics = True
+    if not has_lyrics:
+        if has_sidecar is not None:
+            has_lyrics = has_sidecar
+        elif _sidecar(path) is not None:
+            has_lyrics = True
     if not title:
         stem = path.stem
         if " - " in stem:
@@ -291,8 +353,11 @@ def _read_tags(path: Path) -> tuple[str, str, str, int, bool, bool]:
     return title or "Unknown", artist, album, duration_ms, has_lyrics, has_cover
 
 
+_DEFAULT_READ_TAGS = _read_tags
+
+
 def _cached_tags(
-    path: Path, mtime_ns: int, size: int
+    path: Path, mtime_ns: int, size: int, *, has_sidecar: bool | None = None
 ) -> tuple[tuple[str, str, str, int, bool, bool], bool]:
     """`_read_tags`, skipped when the file has not changed since last scan.
     Returns (tags_tuple, was_dirty)."""
@@ -300,60 +365,91 @@ def _cached_tags(
     hit = _tag_cache.get(key)
     if hit is not None and hit[0] == mtime_ns and hit[1] == size:
         return hit[2:], False
-    fresh = _read_tags(path)
+    if _read_tags is _DEFAULT_READ_TAGS:
+        fresh = _read_tags(path, has_sidecar=has_sidecar)
+    else:
+        fresh = _read_tags(path)
     _tag_cache[key] = (mtime_ns, size, *fresh)
     return fresh, True
 
 
 def scan(root: Path | None = None) -> list[LibraryTrack]:
     """Walk the downloads folder; newest files first, like a shelf of arrivals."""
+    global _scan_gen, _last_scan_sig, _last_scan_tracks
     base = root or jobs.DOWNLOADS_DIR
     tracks: list[LibraryTrack] = []
     if not base.exists():
         with _index_lock:
             _index.clear()
+            _rel_index.clear()
+            _scan_gen += 1
+            _last_scan_sig = None
+            _last_scan_tracks = []
         _tag_cache.clear()
         return tracks
     resolved_base = base.resolve()
     root_key = str(resolved_base)
+    root_prefix = root_key if root_key.endswith(os.sep) else root_key + os.sep
+    root_prefix_len = len(root_prefix)
     _hydrate_root_cache(root_key)
     try:
-        # One stat() per file, kept — sorting by mtime needs it and so does
-        # the cache check, and os.scandir hands it over without a second
-        # syscall on every platform that matters.
-        found: list[tuple[Path, os.stat_result]] = []
-        for entry in _walk(base):
-            try:
-                found.append((Path(entry.path), entry.stat()))
-            except OSError:
-                continue
-        found.sort(key=lambda pair: pair[1].st_mtime, reverse=True)
+        # Walk from the already-resolved root so regular files never need a
+        # per-file realpath() syscall; symlinks are still resolved and jailed.
+        found: list[tuple[str, str, os.stat_result, bool]] = []
+        for path_str, is_link, st, has_lrc in _walk_fast(root_key):
+            if is_link:
+                real = os.path.realpath(path_str)
+                if not real.startswith(root_prefix):
+                    continue  # symlink outside jail
+                rel = real[root_prefix_len:]
+                full_str = real
+            else:
+                rel = path_str[root_prefix_len:]
+                full_str = path_str
+            if os.sep != "/":
+                rel = rel.replace(os.sep, "/")
+            found.append((full_str, rel, st, has_lrc))
+        found.sort(key=lambda item: item[2].st_mtime_ns, reverse=True)
         files = found[:MAX_FILES]
     except OSError:
         return tracks
+
+    # Fast path: if every file's (path, mtime_ns, size, has_lrc) is identical
+    # to the previous scan and the tag cache has not been invalidated, return
+    # the already-built LibraryTrack list without re-allocating objects.
+    sig_items = tuple((full_str, st.st_mtime_ns, st.st_size, has_lrc) for full_str, _, st, has_lrc in files)
+    if (
+        _last_scan_sig is not None
+        and _last_scan_sig[0] == root_key
+        and _last_scan_sig[1] == sig_items
+        and (not files or files[0][0] in _tag_cache)
+        and len(_tag_cache) >= len(files)
+    ):
+        return list(_last_scan_tracks)
+
     seen: set[str] = set()
     new_index: dict[str, Path] = {}
+    new_rel_index: dict[str, str] = {}
     upserts: list[tuple] = []
-    for path, stat in files:
-        try:
-            resolved_path = path.resolve()
-            # A symlink pointing outside the root raises here — skipped, not
-            # served, which is exactly what the jail is for.
-            file_id = _file_id_resolved(resolved_base, resolved_path)
-            (title, artist, album, duration_ms, has_lyrics, has_cover), dirty = _cached_tags(
-                path, stat.st_mtime_ns, stat.st_size
-            )
-        except (OSError, ValueError):
-            continue
-        key = str(path)
-        seen.add(key)
+    for full_str, rel, st, has_lrc in files:
+        file_id = _rel_hash(rel)
+        hit = _tag_cache.get(full_str)
+        if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            title, artist, album, duration_ms, has_lyrics, has_cover = hit[2:]
+            if has_lrc and not has_lyrics:
+                has_lyrics = True
+            dirty = False
+        else:
+            tags, dirty = _cached_tags(Path(full_str), st.st_mtime_ns, st.st_size, has_sidecar=has_lrc)
+            title, artist, album, duration_ms, has_lyrics, has_cover = tags
+        seen.add(full_str)
         if dirty:
             upserts.append(
                 (
-                    key,
+                    full_str,
                     root_key,
-                    stat.st_mtime_ns,
-                    stat.st_size,
+                    st.st_mtime_ns,
+                    st.st_size,
                     title,
                     artist,
                     album,
@@ -362,7 +458,8 @@ def scan(root: Path | None = None) -> list[LibraryTrack]:
                     int(has_cover),
                 )
             )
-        new_index[file_id] = resolved_path
+        new_index[file_id] = Path(full_str)
+        new_rel_index[file_id] = rel
         tracks.append(
             LibraryTrack(
                 id=file_id,
@@ -370,8 +467,8 @@ def scan(root: Path | None = None) -> list[LibraryTrack]:
                 artist=artist,
                 album=album,
                 duration_ms=duration_ms,
-                size=stat.st_size,
-                mtime=stat.st_mtime,
+                size=st.st_size,
+                mtime=st.st_mtime,
                 has_lyrics=has_lyrics,
                 has_cover=has_cover,
             )
@@ -381,6 +478,11 @@ def scan(root: Path | None = None) -> list[LibraryTrack]:
     with _index_lock:
         _index.clear()
         _index.update(new_index)
+        _rel_index.clear()
+        _rel_index.update(new_rel_index)
+        _scan_gen += 1
+        _last_scan_sig = (root_key, sig_items)
+        _last_scan_tracks = list(tracks)
     # Drop cache entries for files that are gone, so a long-running app that
     # downloads and deletes for weeks doesn't grow a dictionary forever.
     removed: list[str] = []
@@ -391,6 +493,51 @@ def scan(root: Path | None = None) -> list[LibraryTrack]:
             removed.append(key)
     _persist_tags(root_key, upserts, removed)
     return tracks
+
+
+def _walk_fast(root_dir: str):
+    """Yield `(path_str, is_symlink, stat_result, has_lrc)` under `root_dir`."""
+    stack = [root_dir]
+    exts = _EXTS
+    s_islnk = stat_mod.S_ISLNK
+    s_isreg = stat_mod.S_ISREG
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        lrc_stems: set[str] = set()
+        audio_entries: list[tuple[os.DirEntry, str]] = []
+        for entry in entries:
+            try:
+                name = entry.name
+                dot = name.rfind(".")
+                if dot > 0:
+                    ext = name[dot:].lower()
+                    if ext == ".lrc":
+                        lrc_stems.add(name[:dot])
+                        continue
+                    if ext in exts:
+                        audio_entries.append((entry, name[:dot]))
+                        continue
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+            except OSError:
+                continue
+        for entry, stem in audio_entries:
+            try:
+                st = entry.stat(follow_symlinks=False)
+                mode = st.st_mode
+                if s_isreg(mode):
+                    yield entry.path, False, st, stem in lrc_stems
+                elif s_islnk(mode):
+                    target_st = entry.stat(follow_symlinks=True)
+                    if s_isreg(target_st.st_mode):
+                        yield entry.path, True, target_st, stem in lrc_stems
+            except OSError:
+                continue
 
 
 def _walk(base: Path):
@@ -438,6 +585,11 @@ def relative(file_id: str, root: Path | None = None) -> str | None:
     this string, so the two say the same thing, but only the path still
     means something once it has been exported to another machine.
     """
+    if root is None:
+        with _index_lock:
+            rel = _rel_index.get(file_id)
+        if rel is not None:
+            return rel
     path = _index.get(file_id)
     if path is None:
         path = resolve(file_id, root)
@@ -447,6 +599,12 @@ def relative(file_id: str, root: Path | None = None) -> str | None:
         return path.relative_to((root or jobs.DOWNLOADS_DIR).resolve()).as_posix()
     except ValueError:
         return None
+
+
+def relative_map() -> dict[str, str]:
+    """Snapshot of `{file_id: relative_posix_path}` from the latest scan."""
+    with _index_lock:
+        return dict(_rel_index)
 
 
 def _sniff(data: bytes) -> str:

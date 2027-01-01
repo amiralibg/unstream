@@ -20,6 +20,7 @@ one file per process means every visitor of a hosted instance would share
 one set of playlists.
 """
 
+import functools
 import json
 import os
 import re
@@ -72,6 +73,11 @@ class NotFound(PlaylistError):
 
 
 _lock = threading.Lock()
+# Cached parsed playlists.json keyed by (path_str, mtime_ns, size) to avoid
+# re-reading and re-parsing a multi-thousand-track JSON file on every open.
+_file_cache: tuple[str, int, int, list[dict]] | None = None
+# Cached `_Shelf` keyed by (resolved_root_str, library.scan_generation()).
+_shelf_cache: tuple[str, int, "_Shelf"] | None = None
 
 
 # --------------------------------------------------------------------------
@@ -79,28 +85,50 @@ _lock = threading.Lock()
 
 
 def _read() -> list[dict]:
+    global _file_cache
+    path_str = str(PLAYLISTS_PATH)
+    try:
+        st = PLAYLISTS_PATH.stat()
+    except FileNotFoundError:
+        _file_cache = None
+        return []
+    except OSError:
+        raise PlaylistError("The playlists file could not be read")
+    cached = _file_cache
+    if cached is not None and cached[0] == path_str and cached[1] == st.st_mtime_ns and cached[2] == st.st_size:
+        return cached[3]
     try:
         raw = json.loads(PLAYLISTS_PATH.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        _file_cache = None
         return []
     except (OSError, ValueError):
         # A file we cannot parse is left where it is for a person to rescue,
         # and never overwritten by an empty list on the next save.
         raise PlaylistError("The playlists file could not be read")
     items = raw.get("playlists") if isinstance(raw, dict) else None
-    return [p for p in items or [] if isinstance(p, dict) and p.get("id")]
+    parsed = [p for p in items or [] if isinstance(p, dict) and p.get("id")]
+    _file_cache = (path_str, st.st_mtime_ns, st.st_size, parsed)
+    return parsed
 
 
 def _write(playlists: list[dict]) -> None:
+    global _file_cache
     PLAYLISTS_PATH.parent.mkdir(parents=True, exist_ok=True)
     # Written beside the target and swapped in, so a crash mid-write leaves
     # the previous file rather than half of a new one.
     tmp = PLAYLISTS_PATH.with_suffix(".tmp")
-    tmp.write_text(
-        json.dumps({"version": FORMAT_VERSION, "playlists": playlists}, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    os.replace(tmp, PLAYLISTS_PATH)
+    try:
+        tmp.write_text(
+            json.dumps({"version": FORMAT_VERSION, "playlists": playlists}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        os.replace(tmp, PLAYLISTS_PATH)
+        st = PLAYLISTS_PATH.stat()
+        _file_cache = (str(PLAYLISTS_PATH), st.st_mtime_ns, st.st_size, playlists)
+    except OSError:
+        _file_cache = None
+        raise
 
 
 def _find(playlists: list[dict], playlist_id: str) -> dict:
@@ -184,6 +212,7 @@ def _clean_name(value) -> str:
 # Matching entries against the library
 
 
+@functools.lru_cache(maxsize=8192)
 def _norm(text: str) -> str:
     return re.sub(r"[\W_]+", " ", text.casefold()).strip()
 
@@ -192,10 +221,12 @@ _ARTIST_SPLIT = re.compile(r"\s*(?:,|&|;|/|\bfeat\.?|\bft\.?|\bx\b|،)\s*", re.I
 _DECORATION = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]\s*")
 
 
+@functools.lru_cache(maxsize=8192)
 def _lead_artist(text: str) -> str:
     return _norm(_ARTIST_SPLIT.split(text, maxsplit=1)[0]) if text else ""
 
 
+@functools.lru_cache(maxsize=8192)
 def _bare_title(title: str) -> str:
     """The title without "(feat. …)", "[Remastered]" and friends — catalogs
     disagree about those far more than about the song's name."""
@@ -205,16 +236,17 @@ def _bare_title(title: str) -> str:
 class _Shelf:
     """The library scan, indexed the three ways an entry can be found."""
 
-    def __init__(self) -> None:
-        self.tracks = library.scan()
+    def __init__(self, tracks: list[library.LibraryTrack] | None = None) -> None:
+        self.tracks = tracks if tracks is not None else library.scan()
         self.by_id = {t.id: t for t in self.tracks}
+        self.rel_by_id = library.relative_map()
         self.by_rel: dict[str, str] = {}
         self.by_key: dict[tuple[str, str], str] = {}
         self.by_title: dict[str, list[str]] = {}
         # Newest first, like the scan — setdefault keeps the most recent copy
         # when the same song was downloaded twice.
         for t in self.tracks:
-            rel = library.relative(t.id)
+            rel = self.rel_by_id.get(t.id)
             if rel:
                 self.by_rel[rel] = t.id
             title = _bare_title(t.title)
@@ -222,11 +254,14 @@ class _Shelf:
             self.by_title.setdefault(title, []).append(t.id)
 
     def match(self, entry: dict) -> str | None:
-        file_id = self.by_rel.get(entry.get("file") or "")
-        if file_id:
-            return file_id
+        rel = entry.get("file")
+        if rel:
+            file_id = self.by_rel.get(rel)
+            if file_id:
+                return file_id
         title = _bare_title(entry["title"])
-        lead = _lead_artist(entry["artists"][0]) if entry["artists"] else ""
+        artists = entry["artists"]
+        lead = _lead_artist(artists[0]) if artists else ""
         file_id = self.by_key.get((title, lead))
         if file_id:
             return file_id
@@ -243,10 +278,24 @@ class _Shelf:
         return None
 
 
+def _get_shelf() -> _Shelf:
+    """Fresh library scan, reusing the built index whenever nothing changed."""
+    global _shelf_cache
+    tracks = library.scan()
+    root_key = str(jobs.DOWNLOADS_DIR)
+    gen = library.scan_generation()
+    cached = _shelf_cache
+    if cached is not None and cached[0] == root_key and cached[1] == gen:
+        return cached[2]
+    shelf = _Shelf(tracks)
+    _shelf_cache = (root_key, gen, shelf)
+    return shelf
+
+
 def on_disk(songs: list[dict]) -> list[str | None]:
     """The library file for each song, or None — the same matching a
     playlist gets, for songs that aren't in one (autoplay's suggestions)."""
-    shelf = _Shelf()
+    shelf = _get_shelf()
     return [
         shelf.match({"file": "", "artists": [], "duration_ms": 0} | song) for song in songs
     ]
@@ -258,11 +307,13 @@ def _annotate(playlist: dict, shelf: _Shelf) -> tuple[dict, bool]:
     stored path changed, so the caller can persist what it learned."""
     changed = False
     tracks = []
+    rel_by_id = shelf.rel_by_id
+    by_id = shelf.by_id
     for entry in playlist.get("tracks", []):
         file_id = shelf.match(entry)
-        local = shelf.by_id.get(file_id) if file_id else None
+        local = by_id.get(file_id) if file_id else None
         if file_id:
-            rel = library.relative(file_id) or ""
+            rel = rel_by_id.get(file_id) or ""
             if rel and rel != entry.get("file"):
                 entry["file"] = rel
                 changed = True
@@ -305,7 +356,7 @@ def _summary(full: dict) -> dict:
 def list_all() -> list[dict]:
     with _lock:
         playlists = _read()
-        shelf = _Shelf()
+        shelf = _get_shelf()
         out = []
         dirty = False
         for playlist in playlists:
@@ -321,7 +372,7 @@ def get(playlist_id: str) -> dict:
     with _lock:
         playlists = _read()
         playlist = _find(playlists, playlist_id)
-        full, changed = _annotate(playlist, _Shelf())
+        full, changed = _annotate(playlist, _get_shelf())
         if changed:
             _write(playlists)
     return full
