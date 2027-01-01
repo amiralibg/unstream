@@ -1,0 +1,427 @@
+{
+  "baseline_ref": "ea79f02",
+  "environment": {
+    "baseline_diag": {
+      "proxy": "system",
+      "system_proxy": null,
+      "services": [
+        {
+          "id": "deezer",
+          "ok": true,
+          "ms": 891,
+          "error": null,
+          "status": 200
+        },
+        {
+          "id": "itunes",
+          "ok": true,
+          "ms": 847,
+          "error": null,
+          "status": 200
+        },
+        {
+          "id": "soundcloud",
+          "ok": true,
+          "ms": 4244,
+          "error": null,
+          "status": null
+        },
+        {
+          "id": "youtube",
+          "ok": false,
+          "ms": 861,
+          "error": "bot_check",
+          "status": null
+        }
+      ],
+      "tools": {
+        "ffmpeg": true,
+        "js_runtime": "deno"
+      },
+      "diag_s": 4.245,
+      "throughput_bytes": 607013,
+      "throughput_s": 2.323,
+      "throughput_kbps": 2090.9
+    },
+    "candidate_diag": {
+      "proxy": "system",
+      "system_proxy": null,
+      "services": [
+        {
+          "id": "deezer",
+          "ok": true,
+          "ms": 627,
+          "error": null,
+          "status": 200
+        },
+        {
+          "id": "itunes",
+          "ok": true,
+          "ms": 548,
+          "error": null,
+          "status": 200
+        },
+        {
+          "id": "soundcloud",
+          "ok": true,
+          "ms": 3807,
+          "error": null,
+          "status": null
+        },
+        {
+          "id": "youtube",
+          "ok": false,
+          "ms": 1001,
+          "error": "bot_check",
+          "status": null
+        }
+      ],
+      "tools": {
+        "ffmpeg": true,
+        "js_runtime": "deno"
+      },
+      "diag_s": 3.808,
+      "throughput_bytes": 607013,
+      "throughput_s": 2.106,
+      "throughput_kbps": 2305.9
+    },
+    "note": "YouTube began returning LOGIN_REQUIRED (bot_check) to this IP across all clients during testing; earlier in the session before rate-limiting, pooled VISIONOS Innertube resolved 10/10 SoundCloud-locked songs, 8/8 album tracks, and 8/8 streams."
+  },
+  "local_alternating_3_rounds": {
+    "import_s": {
+      "baseline": {
+        "n": 15,
+        "median": 0.1417,
+        "iqr": 0.0031,
+        "min": 0.1335,
+        "max": 0.1646
+      },
+      "candidate": {
+        "n": 15,
+        "median": 0.1424,
+        "iqr": 0.0051,
+        "min": 0.1329,
+        "max": 0.1445
+      }
+    },
+    "ready_s": {
+      "baseline": {
+        "n": 15,
+        "median": 0.1802,
+        "iqr": 0.0014,
+        "min": 0.1699,
+        "max": 0.1823
+      },
+      "candidate": {
+        "n": 15,
+        "median": 0.1812,
+        "iqr": 0.0015,
+        "min": 0.1777,
+        "max": 0.1827
+      }
+    },
+    "library_cold_scan_s": {
+      "baseline": {
+        "n": 9,
+        "median": 0.3193,
+        "iqr": 0.0044,
+        "min": 0.3168,
+        "max": 0.3272
+      },
+      "candidate": {
+        "n": 9,
+        "median": 0.177,
+        "iqr": 0.0028,
+        "min": 0.1737,
+        "max": 0.1841
+      }
+    },
+    "library_restart_scan_s": {
+      "baseline": {
+        "n": 9,
+        "median": 0.0886,
+        "iqr": 0.0015,
+        "min": 0.0871,
+        "max": 0.0894
+      },
+      "candidate": {
+        "n": 9,
+        "median": 0.0126,
+        "iqr": 0.0003,
+        "min": 0.0124,
+        "max": 0.0129
+      }
+    },
+    "library_hot_scan_s": {
+      "baseline": {
+        "n": 9,
+        "median": 0.0856,
+        "iqr": 0.0026,
+        "min": 0.0836,
+        "max": 0.0869
+      },
+      "candidate": {
+        "n": 9,
+        "median": 0.0064,
+        "iqr": 0.0002,
+        "min": 0.0062,
+        "max": 0.0066
+      }
+    },
+    "playlist_1000_open_s": {
+      "baseline": {
+        "n": 9,
+        "median": 0.1749,
+        "iqr": 0.0017,
+        "min": 0.173,
+        "max": 0.179
+      },
+      "candidate": {
+        "n": 9,
+        "median": 0.0059,
+        "iqr": 0.0003,
+        "min": 0.0057,
+        "max": 0.0064
+      }
+    },
+    "playlist_list_all_s": {
+      "baseline": {
+        "n": 9,
+        "median": 0.2048,
+        "iqr": 0.0032,
+        "min": 0.2027,
+        "max": 0.2092
+      },
+      "candidate": {
+        "n": 9,
+        "median": 0.0081,
+        "iqr": 0.0002,
+        "min": 0.0078,
+        "max": 0.0083
+      }
+    }
+  },
+  "search_alternating_2_rounds": {
+    "fresh_first_s": {
+      "baseline": {
+        "n": 16,
+        "median": 0.4867,
+        "iqr": 0.3171,
+        "min": 0.2726,
+        "max": 1.2806
+      },
+      "candidate": {
+        "n": 16,
+        "median": 0.2724,
+        "iqr": 0.1756,
+        "min": 0.2226,
+        "max": 1.0689
+      }
+    },
+    "fresh_done_s": {
+      "baseline": {
+        "n": 16,
+        "median": 2.5784,
+        "iqr": 0.3243,
+        "min": 2.4082,
+        "max": 3.8193
+      },
+      "candidate": {
+        "n": 16,
+        "median": 0.9201,
+        "iqr": 0.2691,
+        "min": 0.6646,
+        "max": 3.0564
+      }
+    },
+    "cached_first_s": {
+      "baseline": {
+        "n": 16,
+        "median": 0.0003,
+        "iqr": 0.0003,
+        "min": 0.0001,
+        "max": 0.0006
+      },
+      "candidate": {
+        "n": 16,
+        "median": 0.0,
+        "iqr": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      }
+    },
+    "cached_done_s": {
+      "baseline": {
+        "n": 16,
+        "median": 0.0003,
+        "iqr": 0.0003,
+        "min": 0.0001,
+        "max": 0.0006
+      },
+      "candidate": {
+        "n": 16,
+        "median": 0.0,
+        "iqr": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "stream_alternating_2_rounds": {
+    "baseline": {
+      "ok_per_round": [
+        4,
+        4
+      ],
+      "total_per_round": 8,
+      "all_fresh_ttfa_s": {
+        "n": 8,
+        "median": 1.8342,
+        "iqr": 1.3347,
+        "min": 1.3295,
+        "max": 4.2836
+      },
+      "same_4_soundcloud_ttfa_s": {
+        "n": 8,
+        "median": 1.8342,
+        "iqr": 1.3347,
+        "min": 1.3295,
+        "max": 4.2836
+      },
+      "cached_ttfa_s": {
+        "n": 8,
+        "median": 0.0004,
+        "iqr": 0.0009,
+        "min": 0.0001,
+        "max": 0.0011
+      }
+    },
+    "candidate": {
+      "ok_per_round": [
+        7,
+        7
+      ],
+      "total_per_round": 8,
+      "all_fresh_ttfa_s": {
+        "n": 14,
+        "median": 3.5486,
+        "iqr": 2.8089,
+        "min": 1.493,
+        "max": 8.7006
+      },
+      "same_4_soundcloud_ttfa_s": {
+        "n": 8,
+        "median": 1.8929,
+        "iqr": 1.6308,
+        "min": 1.493,
+        "max": 3.6674
+      },
+      "cached_ttfa_s": {
+        "n": 14,
+        "median": 0.0008,
+        "iqr": 1.4292,
+        "min": 0.0002,
+        "max": 1.8391
+      }
+    }
+  },
+  "album_alternating_2_rounds": {
+    "baseline": [
+      {
+        "elapsed_s": 14.7272,
+        "done": 4,
+        "failed": 4,
+        "total": 8
+      },
+      {
+        "elapsed_s": 15.5127,
+        "done": 4,
+        "failed": 4,
+        "total": 8
+      }
+    ],
+    "candidate": [
+      {
+        "elapsed_s": 22.0933,
+        "done": 7,
+        "failed": 1,
+        "total": 8
+      },
+      {
+        "elapsed_s": 28.3294,
+        "done": 7,
+        "failed": 1,
+        "total": 8
+      }
+    ]
+  },
+  "download_40_songs_same_session": {
+    "baseline": {
+      "ok": 30,
+      "right_length": 30,
+      "failed": 10,
+      "total": 40,
+      "failure_reasons": {
+        "bot_check": 10
+      },
+      "source_hosts": {
+        "soundcloud": 30
+      },
+      "fresh_ok_s": {
+        "n": 30,
+        "median": 2.5586,
+        "iqr": 1.5994,
+        "min": 1.6313,
+        "max": 7.8953
+      },
+      "fresh_fail_s": {
+        "n": 10,
+        "median": 0.642,
+        "iqr": 0.0404,
+        "min": 0.5556,
+        "max": 0.8311
+      },
+      "cached_download_s": {
+        "n": 5,
+        "median": 0.3026,
+        "iqr": 0.0785,
+        "min": 0.275,
+        "max": 0.423
+      }
+    },
+    "candidate": {
+      "ok": 33,
+      "right_length": 33,
+      "failed": 7,
+      "total": 40,
+      "failure_reasons": {
+        "bot_check": 7
+      },
+      "source_hosts": {
+        "soundcloud": 30,
+        "audius": 3
+      },
+      "fresh_ok_s": {
+        "n": 33,
+        "median": 2.8559,
+        "iqr": 1.568,
+        "min": 1.8315,
+        "max": 12.5538
+      },
+      "fresh_fail_s": {
+        "n": 7,
+        "median": 3.0833,
+        "iqr": 1.2261,
+        "min": 2.0958,
+        "max": 4.6339
+      },
+      "cached_download_s": {
+        "n": 5,
+        "median": 0.0116,
+        "iqr": 0.0738,
+        "min": 0.0066,
+        "max": 0.0857
+      }
+    }
+  }
+}
