@@ -4,13 +4,17 @@ The proxies here are real sockets on loopback, so these tests exercise the
 same urlopen() path every provider takes.
 """
 
+import os
 import socket
 import socketserver
 import struct
+import subprocess
+import sys
 import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
@@ -147,6 +151,35 @@ def test_normalize_prefers_remote_dns_and_rejects_junk():
     for bad in ("ftp://127.0.0.1:21", "http://127.0.0.1", "socks5://:1080"):
         with pytest.raises(ValueError):
             net.normalize(bad)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("off", "off"),
+        ("127.0.0.1:10809", "http://127.0.0.1:10809"),
+        ("socks5://127.0.0.1:10808", "socks5h://127.0.0.1:10808"),
+        ("ftp://127.0.0.1:21", "system"),  # malformed: ignored, still starts
+    ],
+)
+def test_import_applies_saved_proxy_without_name_error(value, expected):
+    """The sidecar starts with whatever proxy the desktop app saved.
+
+    configure() runs at import time and swaps the connection pool, so the pool
+    helpers must already be defined when it does.
+    """
+    backend = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "UNSTREAM_PROXY": value}
+    proc = subprocess.run(
+        [sys.executable, "-c", "import app.net as net; print(net.setting())"],
+        cwd=backend,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == expected
 
 
 def test_custom_http_proxy_carries_plain_urlopen(origin, http_proxy):
