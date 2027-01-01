@@ -2,7 +2,7 @@
 
 import pytest
 
-from app import media, store, ytdlp
+from app import media, sources, store, ytdlp
 
 
 @pytest.fixture(autouse=True)
@@ -17,5 +17,6 @@ def _isolated_caches(monkeypatch, tmp_path_factory):
     ytdlp.note_success()
     monkeypatch.setattr(ytdlp, "_probed", None)
     monkeypatch.setattr(ytdlp, "_playability", lambda: "OK")
+    monkeypatch.setattr(sources, "on_audius", lambda track: [])
     yield
     ytdlp.note_success()

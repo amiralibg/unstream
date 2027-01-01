@@ -139,3 +139,13 @@ def test_the_endpoint_sends_one_page_per_line(sites):
     sites(**{s: OSError("timed out") for s in ("deezer", "itunes", "soundcloud", "youtube")})
     res = TestClient(main.app).get("/api/search/stream", params={"q": "nothing"})
     assert json.loads(res.text)["error"].startswith("Search failed")
+
+
+def test_store_memory_lru_respects_drop_and_expiry():
+    from app import store
+
+    store.put("lru-test", "k1", {"a": 1})
+    assert store.get("lru-test", "k1", 60) == {"a": 1}
+    assert store.get("lru-test", "k1", -1) is None
+    store.drop("lru-test", "k1")
+    assert store.get("lru-test", "k1", 60) is None

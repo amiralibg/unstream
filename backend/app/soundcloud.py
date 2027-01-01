@@ -41,6 +41,7 @@ _CLIENT_ID_RE = re.compile(r'client_id\s*:\s*"([a-zA-Z0-9]{32})"')
 _client_id: str | None = None
 _client_id_at = 0.0
 _client_id_lock = threading.Lock()
+_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="sc")
 
 # A 401 on an id scraped this recently is not an expired id. SoundCloud
 # answers every API call from some addresses (VPN exits, mostly) with 401, and
@@ -61,15 +62,20 @@ def _fetch(url: str) -> str:
 
 def _scrape_client_id() -> str:
     html = _fetch("https://soundcloud.com/")
-    scripts = _SCRIPT_RE.findall(html)
-    # The id usually sits in one of the last bundles — search backwards.
-    for src in reversed(scripts):
-        try:
-            match = _CLIENT_ID_RE.search(_fetch(src))
-        except (URLError, OSError):
-            continue
-        if match:
-            return match.group(1)
+    scripts = list(reversed(_SCRIPT_RE.findall(html)))
+    # The id usually sits in one of the last bundles — probe them in small
+    # parallel batches instead of one sequential round-trip per JS file.
+    for start in range(0, len(scripts), 4):
+        batch = scripts[start : start + 4]
+        futures = [_pool.submit(_fetch, src) for src in batch]
+        for fut in futures:
+            try:
+                body = fut.result()
+            except (URLError, OSError):
+                continue
+            match = _CLIENT_ID_RE.search(body)
+            if match:
+                return match.group(1)
     raise ProviderError("Could not extract a SoundCloud client id.")
 
 
@@ -350,23 +356,24 @@ PAGE_QUOTA = {"track": 30, "artist": 10, "album": 10, "playlist": 10}
 def search(query: str, page: int = 0) -> list[SearchResult]:
     """Tracks, people, albums and playlists — the four calls run in parallel."""
     offset = lambda kind: page * PAGE_QUOTA[kind]  # noqa: E731
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        tracks = pool.submit(
-            _api, "/search/tracks", q=query,
-            limit=PAGE_QUOTA["track"], offset=offset("track"),
-        )
-        users = pool.submit(
-            _api, "/search/users", q=query,
-            limit=PAGE_QUOTA["artist"], offset=offset("artist"),
-        )
-        albums = pool.submit(
-            _api, "/search/albums", q=query,
-            limit=PAGE_QUOTA["album"], offset=offset("album"),
-        )
-        playlists = pool.submit(
-            _api, "/search/playlists_without_albums", q=query,
-            limit=PAGE_QUOTA["playlist"], offset=offset("playlist"),
-        )
+    tracks = _pool.submit(
+        _api, "/search/tracks", q=query,
+        limit=PAGE_QUOTA["track"], offset=offset("track"),
+    )
+    users = _pool.submit(
+        _api, "/search/users", q=query,
+        limit=PAGE_QUOTA["artist"], offset=offset("artist"),
+    )
+    albums = _pool.submit(
+        _api, "/search/albums", q=query,
+        limit=PAGE_QUOTA["album"], offset=offset("album"),
+    )
+    playlists = _pool.submit(
+        _api, "/search/playlists_without_albums", q=query,
+        limit=PAGE_QUOTA["playlist"], offset=offset("playlist"),
+    )
+    for fut in (tracks, users, albums, playlists):
+        fut.exception()  # wait for all four without raising
 
     # One of the four failing costs its own section, not the whole search.
     if errors := [e for f in (tracks, users, albums, playlists) if (e := f.exception())]:

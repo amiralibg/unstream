@@ -136,3 +136,74 @@ def test_a_token_provider_is_not_judged_by_a_bare_request(monkeypatch):
     monkeypatch.setattr(ytdlp, "_playability", lambda: REFUSED)
     list(sources.candidates(_track(), []))
     assert "youtube" in asked
+
+
+def test_audius_fallback_only_runs_when_youtube_and_soundcloud_find_nothing(monkeypatch):
+    asked = _sites(monkeypatch, [], ["https://soundcloud.com/a/b"])
+    audius_calls = []
+
+    def fake_audius(track):
+        audius_calls.append(track.title)
+        return [sources.Candidate("https://api.audius.co/v1/tracks/abc/stream", 4.2)]
+
+    monkeypatch.setattr(sources, "on_audius", fake_audius)
+    ytdlp.note_refusal()
+    # SoundCloud found a match -> Audius is never asked.
+    assert [c.url for c in sources.candidates(_track(), [])] == ["https://soundcloud.com/a/b"]
+    assert audius_calls == []
+
+    # SoundCloud found nothing -> Audius rescues the song.
+    _sites(monkeypatch, [], [])
+    monkeypatch.setattr(sources, "on_audius", fake_audius)
+    assert [c.url for c in sources.candidates(_track(), [])] == ["https://api.audius.co/v1/tracks/abc/stream"]
+    assert audius_calls == ["Party"]
+
+
+def test_audius_upload_parsing_skips_gated_tracks(monkeypatch):
+    import json
+    from app import audius, net
+
+    payload = {
+        "data": [
+            {"id": "gated1", "title": "Song", "user": {"name": "A"}, "duration": 200, "is_streamable": True, "is_stream_gated": True},
+            {"id": "ok1", "title": "ZEDBAZI - Party", "user": {"name": "Fan"}, "duration": 200, "is_streamable": True, "stream": {"url": "https://node.example/stream"}},
+        ]
+    }
+    monkeypatch.setattr(net, "fetch_steady", lambda url, **kw: json.dumps(payload).encode())
+    ups = audius.uploads("ZEDBAZI Party")
+    assert len(ups) == 1
+    assert ups[0].url == "https://api.audius.co/v1/tracks/ok1/stream"
+    assert ups[0].stream_url == "https://node.example/stream"
+
+
+def test_sources_at_reuses_media_cache_without_network(monkeypatch):
+    from app import media, soundcloud
+
+    url = "https://soundcloud.com/a/cached-song"
+    song = media.Song(url, media.Playlist(("p0", "p1"), (0.0, 10.0), "m4a"), start=False)
+    song._data = {0: b"a", 1: b"b"}
+    song._sizes = {0: 1, 1: 1}
+    media._songs[song.id] = song
+    monkeypatch.setattr(soundcloud, "upload_at", lambda u: (_ for _ in ()).throw(AssertionError("hit network")))
+    cand = sources.at(url)
+    assert cand.open() is song
+
+
+def test_audius_candidate_urls_include_mirrors_and_fallback():
+    from app import audius
+
+    up = audius.Upload(
+        url="https://api.audius.co/v1/tracks/abc/stream",
+        track_id="abc",
+        title="Song",
+        uploader="Artist",
+        seconds=200.0,
+        stream_url="https://bad.node/tracks/cidstream/xyz?sig=1",
+        mirrors=("https://good.node", "https://bad.node"),
+    )
+    urls = audius._candidate_urls(up)
+    assert urls == [
+        "https://bad.node/tracks/cidstream/xyz?sig=1",
+        "https://good.node/tracks/cidstream/xyz?sig=1",
+        "https://api.audius.co/v1/tracks/abc/stream?app_name=unstream",
+    ]

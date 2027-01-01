@@ -31,6 +31,10 @@ from .ytdlp import base_opts
 # Background pool for overlapping lyrics + cover fetching with audio downloads
 # so slow metadata/lyrics calls never stall the scarce download workers.
 _meta_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="meta-prefetch")
+# Shared pool for parallel byte-range chunks of direct progressive streams.
+_range_pool = ThreadPoolExecutor(max_workers=12, thread_name_prefix="yt-range")
+_RANGE_CHUNK_BYTES = 1024 * 1024
+_RANGE_CONCURRENCY = 4
 
 # Cache album cover bytes across tracks sharing the same cover_url.
 _COVER_CACHE_MAX = 128
@@ -180,6 +184,85 @@ def _keep_original(dest: Path) -> Path:
     return out
 
 
+def _download_ranged(
+    url: str,
+    headers: dict[str, str],
+    content_length: int,
+    out_path: Path,
+    on_progress: Callable[[float], None] | None,
+    should_cancel: Callable[[], bool] | None,
+) -> Path:
+    """Download a direct progressive audio URL in parallel 1 MB byte-range
+    chunks over the pooled HTTP client."""
+    ranges = [
+        (start, min(start + _RANGE_CHUNK_BYTES - 1, content_length - 1))
+        for start in range(0, content_length, _RANGE_CHUNK_BYTES)
+    ]
+    total = len(ranges)
+    results: list[bytes | None] = [None] * total
+    done_bytes = 0
+    done_lock = threading.Lock()
+    stop_event = threading.Event()
+    first_err: list[Exception] = []
+
+    def fetch_one(idx: int, start: int, end: int) -> None:
+        nonlocal done_bytes
+        if stop_event.is_set() or (should_cancel and should_cancel()):
+            return
+        try:
+            data = net.fetch_steady(
+                url,
+                headers={**headers, "Range": f"bytes={start}-{end}"},
+                timeout=15.0,
+                hedge_after=4.0,
+                attempts=4,
+            )
+        except Exception as exc:  # noqa: BLE001
+            with done_lock:
+                if not first_err:
+                    first_err.append(exc)
+                stop_event.set()
+            return
+        with done_lock:
+            results[idx] = data
+            done_bytes += len(data)
+            frac = min(1.0, done_bytes / content_length)
+        if on_progress:
+            on_progress(frac)
+
+    # Bound in-flight chunks per track to _RANGE_CONCURRENCY so a single track
+    # stays polite to the CDN while keeping the pipe saturated.
+    sem = threading.Semaphore(_RANGE_CONCURRENCY)
+
+    def bounded(idx: int, start: int, end: int) -> None:
+        with sem:
+            fetch_one(idx, start, end)
+
+    futures = [_range_pool.submit(bounded, i, a, b) for i, (a, b) in enumerate(ranges)]
+    try:
+        for fut in futures:
+            while not fut.done():
+                if should_cancel and should_cancel():
+                    stop_event.set()
+                    raise Cancelled()
+                fut.result(timeout=0.2) if fut.done() else time.sleep(0.05)
+            fut.result()
+    except Cancelled:
+        stop_event.set()
+        raise
+
+    _stop_if_cancelled(should_cancel)
+    if first_err:
+        raise first_err[0]
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("wb") as handle:
+        for chunk in results:
+            if chunk is None:
+                raise DownloadError("incomplete ranged download")
+            handle.write(chunk)
+    return out_path
+
+
 def download_audio(
     url: str,
     dest: Path,
@@ -196,6 +279,34 @@ def download_audio(
     of control the caller has while bytes are moving; a transfer is otherwise
     uninterruptible until the whole file is down.
     """
+    if (
+        ytdlp.is_youtube_url(url)
+        and not ytdlp.has_cookies()
+        and not ytdlp.POT_PROVIDER_URL
+        and not ytdlp.player_clients()
+    ):
+        direct = ytdlp.youtube_direct_audio(url)
+        if direct and direct["content_length"] > 0:
+            raw = _with_ext(dest, direct["ext"])
+            try:
+                _download_ranged(
+                    direct["url"],
+                    direct["headers"],
+                    direct["content_length"],
+                    raw,
+                    on_progress,
+                    should_cancel,
+                )
+                if quality == ORIGINAL:
+                    return _keep_original(dest)
+                mp3 = _with_ext(dest, "mp3")
+                _ffmpeg_convert(raw, mp3, quality)
+                raw.unlink(missing_ok=True)
+                return mp3
+            except Cancelled:
+                raise
+            except Exception:  # noqa: BLE001 — fall through to yt-dlp
+                _clean_partials(dest)
 
     from yt_dlp.utils import DownloadCancelled
 
@@ -271,6 +382,17 @@ def _download_song(
     should_cancel: Callable[[], bool] | None,
 ) -> Path:
     """A song arriving in segments, into `dest` at `quality`."""
+    ext = song.playlist.ext
+    cached_whole = media.CACHE_DIR / song.id / f"whole.{ext}"
+    if quality == ORIGINAL and cached_whole.is_file():
+        _stop_if_cancelled(should_cancel)
+        out = _with_ext(dest, ext)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(cached_whole, out)
+        if on_progress:
+            on_progress(1.0)
+        return out
+
     raw = song.write_to(
         _with_ext(dest, "part"), on_progress, lambda: _stop_if_cancelled(should_cancel)
     )
@@ -278,9 +400,21 @@ def _download_song(
         if quality != ORIGINAL:
             out = _with_ext(dest, "mp3")
             _ffmpeg_convert(raw, out, quality)
+        elif song.playlist.ranges or len(song.playlist.parts) == 1:
+            # Progressive file fetched in byte ranges (e.g. Audius MP3): already
+            # a contiguous container, no fragmented-MP4 remux required.
+            out = _with_ext(dest, ext)
+            raw.replace(out)
         else:
-            out = _with_ext(dest, song.playlist.ext)
+            out = _with_ext(dest, ext)
             remux(raw, out)
+            try:
+                cached_whole.parent.mkdir(parents=True, exist_ok=True)
+                tmp_whole = cached_whole.with_name(f"whole.{threading.get_ident()}.tmp")
+                shutil.copyfile(out, tmp_whole)
+                tmp_whole.replace(cached_whole)
+            except OSError:
+                pass  # cache write is best-effort
     finally:
         raw.unlink(missing_ok=True)
     _stop_if_cancelled(should_cancel)
@@ -483,7 +617,7 @@ def _find_lyrics(track: Track) -> lyrics.Lyrics | None:
 # How long a finished song waits for its lyrics. They start loading with the
 # audio, so they are nearly always there first; past this the song is worth
 # more than the words, which the app looks up again when someone opens them.
-_LYRICS_PATIENCE = 6.0
+_LYRICS_PATIENCE = 1.5
 
 
 def _settled(future: Future | None, timeout: float):

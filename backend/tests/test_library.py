@@ -243,6 +243,26 @@ def test_tag_cache_persists_across_cold_restart(monkeypatch, tmp_path):
     assert {t.title for t in second} == {"Party", "No Tags Here"}
 
 
+def test_symlink_outside_root_is_skipped_and_sidecar_updates_invalidate_fast_path(monkeypatch, tmp_path):
+    root = _tree(tmp_path)
+    outside = tmp_path / "outside.wav"
+    _wav(outside, title="Secret")
+    (root / "escape.wav").symlink_to(outside)
+    monkeypatch.setattr(jobs, "DOWNLOADS_DIR", root)
+    library._tag_cache.clear()
+
+    first = {t.title: t for t in library.scan()}
+    assert "Secret" not in first
+    assert first["No Tags Here"].has_lyrics is False
+
+    # Adding a sidecar .lrc invalidates the fast scan path even without clearing _tag_cache.
+    (root / "album" / "No Tags Here.lrc").write_text("[00:01.00] hi\n", encoding="utf-8")
+    # Note: the file itself didn't change, so _tag_cache still holds its tags unless invalidated
+    # when has_lrc changes; verify has_lyrics updates on the very next scan!
+    second = {t.title: t for t in library.scan()}
+    assert second["No Tags Here"].has_lyrics is True
+
+
 def test_jobs_stream_sse_emits_snapshot_and_done(monkeypatch):
     client = TestClient(main.app)
     job = jobs.Job(id="sse-test-1", name="Test Album", quality="320")

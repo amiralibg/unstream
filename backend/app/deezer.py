@@ -17,6 +17,7 @@ from . import net
 from .models import Collection, ProviderError, SearchResult, Track, popularity
 
 _API = "https://api.deezer.com"
+_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="deezer")
 _URL_RE = re.compile(
     r"deezer\.com/(?:[a-z]{2}/)?(track|album|playlist)/(\d+)"
 )
@@ -117,23 +118,24 @@ PAGE_QUOTA = {"track": 30, "album": 20, "artist": 12, "playlist": 12}
 def search(query: str, page: int = 0) -> list[SearchResult]:
     """Tracks, albums, artists and playlists — the four calls run in parallel."""
     index = lambda kind: page * PAGE_QUOTA[kind]  # noqa: E731
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        tracks = pool.submit(
-            _get, "/search/track", q=query,
-            limit=PAGE_QUOTA["track"], index=index("track"),
-        )
-        albums = pool.submit(
-            _get, "/search/album", q=query,
-            limit=PAGE_QUOTA["album"], index=index("album"),
-        )
-        artists = pool.submit(
-            _get, "/search/artist", q=query,
-            limit=PAGE_QUOTA["artist"], index=index("artist"),
-        )
-        playlists = pool.submit(
-            _get, "/search/playlist", q=query,
-            limit=PAGE_QUOTA["playlist"], index=index("playlist"),
-        )
+    tracks = _pool.submit(
+        _get, "/search/track", q=query,
+        limit=PAGE_QUOTA["track"], index=index("track"),
+    )
+    albums = _pool.submit(
+        _get, "/search/album", q=query,
+        limit=PAGE_QUOTA["album"], index=index("album"),
+    )
+    artists = _pool.submit(
+        _get, "/search/artist", q=query,
+        limit=PAGE_QUOTA["artist"], index=index("artist"),
+    )
+    playlists = _pool.submit(
+        _get, "/search/playlist", q=query,
+        limit=PAGE_QUOTA["playlist"], index=index("playlist"),
+    )
+    for fut in (tracks, albums, artists, playlists):
+        fut.exception()
 
     # One of the four failing costs its own section, not the whole search.
     if errors := [e for f in (tracks, albums, artists, playlists) if (e := f.exception())]:

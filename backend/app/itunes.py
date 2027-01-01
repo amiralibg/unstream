@@ -15,6 +15,7 @@ from . import net
 from .models import Collection, ProviderError, SearchResult, Track
 
 _API = "https://itunes.apple.com"
+_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="itunes")
 _URL_RE = re.compile(
     r"music\.apple\.com/(?:[a-z]{2}/)?(album|song)/[^/]+/(?:id)?(\d+)"
 )
@@ -71,9 +72,10 @@ def search(query: str, page: int = 0) -> list[SearchResult]:
     limit = min(API_MAX, offset + PAGE_QUOTA)
 
     results: list[SearchResult] = []
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        songs_fut = pool.submit(_get, "/search", term=query, media="music", entity="song", limit=limit)
-        albums_fut = pool.submit(_get, "/search", term=query, media="music", entity="album", limit=limit)
+    songs_fut = _pool.submit(_get, "/search", term=query, media="music", entity="song", limit=limit)
+    albums_fut = _pool.submit(_get, "/search", term=query, media="music", entity="album", limit=limit)
+    songs_fut.exception()
+    albums_fut.exception()
     # Either half failing costs that half, not the search.
     if songs_fut.exception() and albums_fut.exception():
         raise songs_fut.exception()

@@ -33,7 +33,7 @@ CACHE_DIR = Path(
 )
 CACHE_BYTES = int(float(os.getenv("STREAM_CACHE_MB", "600")) * 1024**2)
 
-_WORKERS = 6
+_WORKERS = 8
 _MEMORY_SONGS = 16
 
 
@@ -46,6 +46,9 @@ class Playlist:
     parts: tuple[str, ...]  # the init segment first, when there is one
     seconds: tuple[float, ...]  # one per part; the init segment counts zero
     ext: str  # "m4a" | "mp3" | ...
+    # Optional HTTP Range headers (e.g. "bytes=0-1048575"), one per part, for
+    # direct progressive files fetched in parallel chunks.
+    ranges: tuple[str, ...] = ()
 
     @property
     def has_init(self) -> bool:
@@ -123,9 +126,17 @@ class Song:
         return None
 
     def _work(self) -> None:
+        single = len(self.playlist.parts) == 1
         while (i := self._claim()) is not None:
             try:
-                data = net.fetch_steady(self.playlist.parts[i], hedge_after=4.0, attempts=5)
+                hdrs = {"Range": self.playlist.ranges[i]} if i < len(self.playlist.ranges) else None
+                data = net.fetch_steady(
+                    self.playlist.parts[i],
+                    headers=hdrs,
+                    timeout=45.0 if single else 12.0,
+                    hedge_after=15.0 if single else 4.0,
+                    attempts=3 if single else 5,
+                )
             except Exception as exc:  # noqa: BLE001 — handed to whoever is waiting
                 with self._cond:
                     self._error = exc

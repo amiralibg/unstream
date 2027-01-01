@@ -409,6 +409,17 @@ def test_lyrics_ovh_accepts_a_real_answer(monkeypatch):
     assert found is not None and found.source == "lyrics-ovh"
 
 
+def test_persian_script_skips_lrclib_and_lyrics_ovh(monkeypatch):
+    called = []
+    monkeypatch.setattr(lyrics, "_get_json", lambda *a, **k: called.append(a[0]) or None)
+    assert lyrics._fetch_lrclib("گوگوش", "هجرت", "هجرت", 334) is None
+    assert lyrics._fetch_lyrics_ovh("گوگوش", "هجرت") is None
+    assert called == []
+    # Mixed-script titles (e.g. iTunes "Gole Yakh  گل یخ") still ask LRCLIB.
+    lyrics._fetch_lrclib("Kourosh Yaghmaei", "Gole Yakh  گل یخ", "", 314)
+    assert called != []
+
+
 # --------------------------------------------------------------------------
 # Circuit breaker
 #

@@ -295,6 +295,7 @@ def active_count(owner: str) -> int:
 _AUDIO_HOSTS = (
     ("youtu", "youtube"),
     ("soundcloud", "soundcloud"),
+    ("audius", "audius"),
 )
 
 

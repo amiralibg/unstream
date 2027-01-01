@@ -18,11 +18,12 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import partial
 
-from . import matching, media, soundcloud, store, ytdlp
+from . import audius, matching, media, soundcloud, store, ytdlp
 from .models import Track
 
 YOUTUBE_TRIES = 3
 SOUNDCLOUD_TRIES = 6
+AUDIUS_TRIES = 3
 _REMEMBER_SECONDS = 60 * 86400
 
 
@@ -56,8 +57,12 @@ def remembered(track: Track) -> str | None:
 
 def at(url: str) -> Candidate:
     """A page that is already known to hold the song."""
+    if song := media.cached(url):
+        return Candidate(url, matching.STRONG, lambda s=song: s)
     if soundcloud.is_soundcloud_url(url):
         return Candidate(url, matching.STRONG, partial(soundcloud.open_song, soundcloud.upload_at(url)))
+    if audius.is_audius_url(url):
+        return Candidate(url, matching.STRONG, partial(audius.open_song, audius.upload_at(url)))
     return Candidate(url, matching.STRONG)
 
 
@@ -83,10 +88,25 @@ def on_soundcloud(track: Track) -> list[Candidate]:
     return found[:SOUNDCLOUD_TRIES]
 
 
+def on_audius(track: Track) -> list[Candidate]:
+    """Full-length streamable Audius uploads, best match first."""
+    found: list[Candidate] = []
+    for query in dict.fromkeys((_plain_query(track), track.query)):
+        found = [
+            Candidate(u.url, s - rank * 0.01, partial(audius.open_song, u))
+            for rank, u in enumerate(audius.uploads(query))
+            if (s := matching.score(track, u.title, u.uploader, u.seconds)) is not None
+        ]
+        if found:
+            break
+    found.sort(key=lambda c: c.score, reverse=True)
+    return found[:AUDIUS_TRIES]
+
+
 def on_youtube(track: Track) -> list[Candidate]:
     """YouTube uploads of this song, best match first."""
     scored = []
-    for rank, entry in enumerate(ytdlp.search_entries(track.query, 8)):
+    for rank, entry in enumerate(ytdlp.search_entries(_plain_query(track) or track.query, 8)):
         url = entry.get("url")
         s = matching.score(
             track,
@@ -137,3 +157,9 @@ def candidates(track: Track, problems: list[Exception]) -> Iterator[Candidate]:
             yield item
 
     yield from fresh(attempt(lambda: on_soundcloud(track)))
+
+    # Public keyless Audius fallback: only consulted when neither YouTube nor
+    # SoundCloud had any verified full-length upload (e.g. YouTube refused
+    # this IP and SoundCloud only carries a Go+ locked stream).
+    if not offered:
+        yield from fresh(attempt(lambda: on_audius(track)))

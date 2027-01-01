@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import downloader, matching, media, sources, ytdlp
+from . import audius, downloader, matching, media, sources, ytdlp
 from .models import Track
 from .ytdlp import base_opts
 
@@ -177,6 +177,21 @@ def _fetch_whole(page_url: str) -> Source:
 
 
 def _extract(page_url: str) -> Source:
+    if (
+        ytdlp.is_youtube_url(page_url)
+        and not ytdlp.has_cookies()
+        and not ytdlp.POT_PROVIDER_URL
+        and not ytdlp.player_clients()
+    ):
+        direct = ytdlp.youtube_direct_audio(page_url)
+        if direct and direct.get("url"):
+            media_url = direct["url"]
+            return Source(
+                url=media_url,
+                headers=dict(direct.get("headers") or {}),
+                ext=(direct.get("ext") or "m4a").lower(),
+                expires=_expiry(media_url),
+            )
     opts = base_opts(
         format=FORMAT,
         noplaylist=True,
@@ -205,7 +220,14 @@ def _extract(page_url: str) -> Source:
 
 def _open_candidate(track: Track, item: sources.Candidate) -> Source:
     try:
-        if item.open:
+        if audius.is_audius_url(item.url):
+            cached = media.cached(item.url)
+            if cached and cached.done and cached._file and cached._file.is_file():
+                source = Source("", {}, cached.playlist.ext, time.time() + _CACHED_TTL, path=cached._file)
+            else:
+                media_url = audius.stream_url_for(item.url)
+                source = Source(media_url, {"User-Agent": "Unstream/0.6"}, "mp3", time.time() + _CACHED_TTL)
+        elif item.open:
             song = item.open()
             song.part(0)  # prove the host is really serving it before saying yes
             source = Source("", {}, song.playlist.ext, time.time() + _CACHED_TTL, song=song)
@@ -279,6 +301,11 @@ def _find(track: Track) -> Source:
         return _first_that_opens(track, [c for c in found if c.score < matching.STRONG])
     except Exception as exc:  # noqa: BLE001
         last = last or exc
+    if not found:
+        try:
+            return _first_that_opens(track, sources.on_audius(track))
+        except Exception as exc:  # noqa: BLE001
+            last = last or exc
     raise StreamError(f"Could not find this song to play: {last}")
 
 
@@ -330,8 +357,19 @@ class Relay:
 
 
 def _open(source: Source, byte_range: str):
-    request = urllib.request.Request(source.url, headers={**source.headers, "Range": byte_range})
-    return urllib.request.urlopen(request, timeout=20)
+    last: OSError | None = None
+    for attempt in (0, 1):
+        request = urllib.request.Request(source.url, headers={**source.headers, "Range": byte_range})
+        try:
+            return urllib.request.urlopen(request, timeout=20)
+        except urllib.error.HTTPError:
+            raise
+        except OSError as exc:
+            last = exc
+            if attempt == 0:
+                continue
+            raise
+    raise last  # pragma: no cover
 
 
 def _from_file(source: Source, byte_range: str) -> Relay:
@@ -425,8 +463,11 @@ def _whole_file(song: media.Song) -> Source:
         raw = song.write_to(out.with_name(f"whole.{threading.get_ident()}.part"))
         temp = out.with_name(f"whole.{threading.get_ident()}.{song.playlist.ext}")
         try:
-            downloader.remux(raw, temp)
-            os.replace(temp, out)
+            if song.playlist.ranges or len(song.playlist.parts) == 1:
+                os.replace(raw, out)
+            else:
+                downloader.remux(raw, temp)
+                os.replace(temp, out)
         except downloader.DownloadError as exc:
             raise StreamError(str(exc)) from exc
         finally:
@@ -440,7 +481,7 @@ def open_relay(track: Track, range_header: str | None, *, hls: bool = True) -> R
     byte_range = _bounded(range_header)
     source = resolve(track)
     if source.song is not None:
-        if hls:
+        if hls and not source.song.playlist.ranges and len(source.song.playlist.parts) > 1:
             return _slice(_playlist(source.song), "application/vnd.apple.mpegurl", range_header)
         try:
             source = _whole_file(source.song)

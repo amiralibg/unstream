@@ -6,6 +6,7 @@ for hours or weeks. Everything here can be deleted at any time: a miss is
 always answered by asking again.
 """
 
+import collections
 import json
 import os
 import sqlite3
@@ -25,11 +26,29 @@ def _default_path() -> Path:
 
 PATH = _default_path()
 _MAX_ROWS = 20_000
+_MEM_MAX = 512
 
 _lock = threading.Lock()
 _db: sqlite3.Connection | None = None
 _failed = False
 _writes = 0
+_mem_path: Path | None = None
+_mem: collections.OrderedDict[tuple[str, str], tuple[float, object]] = collections.OrderedDict()
+
+
+def _sync_mem_locked() -> None:
+    global _mem_path
+    if _mem_path != PATH:
+        _mem.clear()
+        _mem_path = PATH
+
+
+def _mem_put_locked(space: str, key: str, at: float, value) -> None:
+    k = (space, key)
+    _mem[k] = (at, value)
+    _mem.move_to_end(k)
+    while len(_mem) > _MEM_MAX:
+        _mem.popitem(last=False)
 
 
 def _open() -> sqlite3.Connection | None:
@@ -55,7 +74,15 @@ def _open() -> sqlite3.Connection | None:
 
 def get(space: str, key: str, max_age: float):
     """The stored value, or None if it is missing or older than `max_age` seconds."""
+    now = time.time()
     with _lock:
+        _sync_mem_locked()
+        hit = _mem.get((space, key))
+        if hit is not None:
+            if now - hit[0] <= max_age:
+                _mem.move_to_end((space, key))
+                return hit[1]
+            return None
         db = _open()
         if db is None:
             return None
@@ -65,17 +92,26 @@ def get(space: str, key: str, max_age: float):
             ).fetchone()
         except sqlite3.Error:
             return None
-    if row is None or time.time() - row[0] > max_age:
+    if row is None:
         return None
     try:
-        return json.loads(row[1])
+        parsed = json.loads(row[1])
     except ValueError:
         return None
+    with _lock:
+        _sync_mem_locked()
+        _mem_put_locked(space, key, row[0], parsed)
+    if now - row[0] > max_age:
+        return None
+    return parsed
 
 
 def put(space: str, key: str, value) -> None:
     global _writes
+    now = time.time()
     with _lock:
+        _sync_mem_locked()
+        _mem_put_locked(space, key, now, value)
         db = _open()
         if db is None:
             return
@@ -83,7 +119,7 @@ def put(space: str, key: str, value) -> None:
             with db:
                 db.execute(
                     "INSERT OR REPLACE INTO kv VALUES (?, ?, ?, ?)",
-                    (space, key, time.time(), json.dumps(value, ensure_ascii=False)),
+                    (space, key, now, json.dumps(value, ensure_ascii=False)),
                 )
                 _writes += 1
                 if _writes % 500 == 0:
@@ -98,6 +134,12 @@ def put(space: str, key: str, value) -> None:
 
 def drop(space: str, key: str | None = None) -> None:
     with _lock:
+        _sync_mem_locked()
+        if key is None:
+            for k in [k for k in _mem if k[0] == space]:
+                _mem.pop(k, None)
+        else:
+            _mem.pop((space, key), None)
         db = _open()
         if db is None:
             return
