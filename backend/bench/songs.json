@@ -1,0 +1,355 @@
+{
+  "description": "Fixed 40-song public benchmark corpus for Unstream (English & Persian, popular & indie, cover/remix/decoration traps).",
+  "search_queries": [
+    "Bohemian Rhapsody",
+    "Blinding Lights The Weeknd",
+    "Khruangbin White Gloves",
+    "Kourosh Yaghmaei Gole Yakh",
+    "گوگوش هجرت",
+    "محسن چاوشی",
+    "چارتار باران تویی",
+    "Daft Punk"
+  ],
+  "songs": [
+    {
+      "id": "en-pop-01",
+      "category": "popular_en",
+      "title": "Bohemian Rhapsody",
+      "artists": ["Queen"],
+      "album": "A Night At The Opera",
+      "duration_ms": 354000
+    },
+    {
+      "id": "en-pop-02",
+      "category": "popular_en",
+      "title": "Blinding Lights",
+      "artists": ["The Weeknd"],
+      "album": "After Hours",
+      "duration_ms": 200000
+    },
+    {
+      "id": "en-pop-03",
+      "category": "popular_en",
+      "title": "Rolling in the Deep",
+      "artists": ["Adele"],
+      "album": "21",
+      "duration_ms": 228000
+    },
+    {
+      "id": "en-pop-04",
+      "category": "popular_en",
+      "title": "Creep",
+      "artists": ["Radiohead"],
+      "album": "Pablo Honey",
+      "duration_ms": 238000
+    },
+    {
+      "id": "en-pop-05",
+      "category": "popular_en",
+      "title": "Smells Like Teen Spirit",
+      "artists": ["Nirvana"],
+      "album": "Nevermind",
+      "duration_ms": 301000
+    },
+    {
+      "id": "en-pop-06",
+      "category": "popular_en",
+      "title": "Get Lucky (Radio Edit - feat. Pharrell Williams and Nile Rodgers)",
+      "artists": ["Daft Punk"],
+      "album": "Get Lucky",
+      "duration_ms": 248000
+    },
+    {
+      "id": "en-pop-07",
+      "category": "popular_en",
+      "title": "bad guy",
+      "artists": ["Billie Eilish"],
+      "album": "WHEN WE ALL FALL ASLEEP, WHERE DO WE GO?",
+      "duration_ms": 194000
+    },
+    {
+      "id": "en-pop-08",
+      "category": "popular_en",
+      "title": "Dreams (2004 Remaster)",
+      "artists": ["Fleetwood Mac"],
+      "album": "Rumours",
+      "duration_ms": 257000
+    },
+    {
+      "id": "en-pop-09",
+      "category": "popular_en",
+      "title": "Yellow",
+      "artists": ["Coldplay"],
+      "album": "Parachutes",
+      "duration_ms": 266000
+    },
+    {
+      "id": "en-pop-10",
+      "category": "popular_en",
+      "title": "Take Me To Church",
+      "artists": ["Hozier"],
+      "album": "Hozier",
+      "duration_ms": 242000
+    },
+    {
+      "id": "en-indie-01",
+      "category": "indie_en",
+      "title": "White Gloves",
+      "artists": ["Khruangbin"],
+      "album": "The Universe Smiles Upon You",
+      "duration_ms": 218000
+    },
+    {
+      "id": "en-indie-02",
+      "category": "indie_en",
+      "title": "Show Me How",
+      "artists": ["Men I Trust"],
+      "album": "Oncle Jazz",
+      "duration_ms": 215000
+    },
+    {
+      "id": "en-indie-03",
+      "category": "indie_en",
+      "title": "Fade Into You",
+      "artists": ["Mazzy Star"],
+      "album": "So Tonight That I Might See",
+      "duration_ms": 292000
+    },
+    {
+      "id": "en-indie-04",
+      "category": "indie_en",
+      "title": "Archie, Marry Me",
+      "artists": ["Alvvays"],
+      "album": "Alvvays",
+      "duration_ms": 196000
+    },
+    {
+      "id": "en-indie-05",
+      "category": "indie_en",
+      "title": "Kerala",
+      "artists": ["Bonobo"],
+      "album": "Migration",
+      "duration_ms": 237000
+    },
+    {
+      "id": "en-indie-06",
+      "category": "indie_en",
+      "title": "Apocalypse",
+      "artists": ["Cigarettes After Sex"],
+      "album": "Cigarettes After Sex",
+      "duration_ms": 290000
+    },
+    {
+      "id": "en-indie-07",
+      "category": "indie_en",
+      "title": "Motion Sickness",
+      "artists": ["Phoebe Bridgers"],
+      "album": "Stranger in the Alps",
+      "duration_ms": 229000
+    },
+    {
+      "id": "en-indie-08",
+      "category": "indie_en",
+      "title": "Let It Happen",
+      "artists": ["Tame Impala"],
+      "album": "Currents",
+      "duration_ms": 469000
+    },
+    {
+      "id": "fa-pop-01",
+      "category": "popular_fa",
+      "title": "هجرت",
+      "artists": ["گوگوش"],
+      "album": "هجرت",
+      "duration_ms": 334000
+    },
+    {
+      "id": "fa-pop-02",
+      "category": "popular_fa",
+      "title": "Gole Yakh",
+      "artists": ["Kourosh Yaghmaei"],
+      "album": "Back From the Brink",
+      "duration_ms": 314000
+    },
+    {
+      "id": "fa-pop-03",
+      "category": "popular_fa",
+      "title": "Be Khoda",
+      "artists": ["محسن چاوشی"],
+      "album": "Be Khoda",
+      "duration_ms": 247000
+    },
+    {
+      "id": "fa-pop-04",
+      "category": "popular_fa",
+      "title": "چرا رفتی",
+      "artists": ["همایون شجریان"],
+      "album": "نه فرشته‌ام نه شیطان",
+      "duration_ms": 317000
+    },
+    {
+      "id": "fa-pop-05",
+      "category": "popular_fa",
+      "title": "Pooste Shir",
+      "artists": ["Ebi"],
+      "album": "Shabzadeh",
+      "duration_ms": 191000
+    },
+    {
+      "id": "fa-pop-06",
+      "category": "popular_fa",
+      "title": "Farangis",
+      "artists": ["Siavash Ghomayshi"],
+      "album": "Farangis",
+      "duration_ms": 225000
+    },
+    {
+      "id": "fa-pop-07",
+      "category": "popular_fa",
+      "title": "Saghi",
+      "artists": ["Hayedeh"],
+      "album": "Saghi",
+      "duration_ms": 244000
+    },
+    {
+      "id": "fa-pop-08",
+      "category": "popular_fa",
+      "title": "تقدیر",
+      "artists": ["شادمهر عقیلی"],
+      "album": "تقدیر",
+      "duration_ms": 284000
+    },
+    {
+      "id": "fa-pop-09",
+      "category": "popular_fa",
+      "title": "Zolf",
+      "artists": ["Mohsen Namjoo"],
+      "album": "Oy",
+      "duration_ms": 378000
+    },
+    {
+      "id": "fa-pop-10",
+      "category": "popular_fa",
+      "title": "مرغ سحر",
+      "artists": ["محمدرضا شجریان"],
+      "album": "مرغ سحر",
+      "duration_ms": 269000
+    },
+    {
+      "id": "fa-indie-01",
+      "category": "indie_fa",
+      "title": "باران تویی",
+      "artists": ["چارتار"],
+      "album": "باران تویی",
+      "duration_ms": 184000
+    },
+    {
+      "id": "fa-indie-02",
+      "category": "indie_fa",
+      "title": "Mosallas",
+      "artists": ["Pallett"],
+      "album": "Mr. Violet",
+      "duration_ms": 234000
+    },
+    {
+      "id": "fa-indie-03",
+      "category": "indie_fa",
+      "title": "Divaneh",
+      "artists": ["Damahi"],
+      "album": "Damahi",
+      "duration_ms": 247000
+    },
+    {
+      "id": "fa-indie-04",
+      "category": "indie_fa",
+      "title": "گذشتن و رفتن پیوسته",
+      "artists": ["بمرانی"],
+      "album": "گذشتن و رفتن پیوسته",
+      "duration_ms": 259000
+    },
+    {
+      "id": "fa-indie-05",
+      "category": "indie_fa",
+      "title": "Sarkoob",
+      "artists": ["Yas"],
+      "album": "Sarkoob",
+      "duration_ms": 679000
+    },
+    {
+      "id": "fa-indie-06",
+      "category": "indie_fa",
+      "title": "ESHTEBAH",
+      "artists": ["Bahram"],
+      "album": "Eshtebah Khoob",
+      "duration_ms": 212000
+    },
+    {
+      "id": "trap-01",
+      "category": "trap",
+      "title": "Hallelujah",
+      "artists": ["Leonard Cohen"],
+      "album": "Various Positions",
+      "duration_ms": 279000
+    },
+    {
+      "id": "trap-02",
+      "category": "trap",
+      "title": "Jolene",
+      "artists": ["Dolly Parton"],
+      "album": "Jolene",
+      "duration_ms": 160000
+    },
+    {
+      "id": "trap-03",
+      "category": "trap",
+      "title": "Levitating (feat. DaBaby)",
+      "artists": ["Dua Lipa"],
+      "album": "Future Nostalgia",
+      "duration_ms": 203000
+    },
+    {
+      "id": "trap-04",
+      "category": "trap",
+      "title": "Somebody That I Used To Know",
+      "artists": ["Gotye"],
+      "album": "Making Mirrors",
+      "duration_ms": 241000
+    },
+    {
+      "id": "trap-05",
+      "category": "trap",
+      "title": "Yesterday (Remastered 2009)",
+      "artists": ["The Beatles"],
+      "album": "Help!",
+      "duration_ms": 123000
+    },
+    {
+      "id": "trap-06",
+      "category": "trap",
+      "title": "Summertime Sadness",
+      "artists": ["Lana Del Rey"],
+      "album": "Born To Die",
+      "duration_ms": 265000
+    }
+  ],
+  "stream_subset_ids": [
+    "en-pop-02",
+    "en-pop-04",
+    "en-indie-02",
+    "fa-pop-02",
+    "fa-pop-04",
+    "fa-indie-01",
+    "trap-03",
+    "trap-06"
+  ],
+  "album_subset_ids": [
+    "en-pop-02",
+    "en-pop-04",
+    "en-pop-09",
+    "en-indie-02",
+    "fa-pop-02",
+    "fa-pop-04",
+    "fa-pop-05",
+    "fa-indie-01"
+  ]
+}
