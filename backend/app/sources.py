@@ -57,6 +57,8 @@ def remembered(track: Track) -> str | None:
 
 def at(url: str) -> Candidate:
     """A page that is already known to hold the song."""
+    if song := media.cached(url):
+        return Candidate(url, matching.STRONG, lambda s=song: s)
     if soundcloud.is_soundcloud_url(url):
         return Candidate(url, matching.STRONG, partial(soundcloud.open_song, soundcloud.upload_at(url)))
     if audius.is_audius_url(url):

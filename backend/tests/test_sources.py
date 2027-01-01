@@ -174,3 +174,36 @@ def test_audius_upload_parsing_skips_gated_tracks(monkeypatch):
     assert len(ups) == 1
     assert ups[0].url == "https://api.audius.co/v1/tracks/ok1/stream"
     assert ups[0].stream_url == "https://node.example/stream"
+
+
+def test_sources_at_reuses_media_cache_without_network(monkeypatch):
+    from app import media, soundcloud
+
+    url = "https://soundcloud.com/a/cached-song"
+    song = media.Song(url, media.Playlist(("p0", "p1"), (0.0, 10.0), "m4a"), start=False)
+    song._data = {0: b"a", 1: b"b"}
+    song._sizes = {0: 1, 1: 1}
+    media._songs[song.id] = song
+    monkeypatch.setattr(soundcloud, "upload_at", lambda u: (_ for _ in ()).throw(AssertionError("hit network")))
+    cand = sources.at(url)
+    assert cand.open() is song
+
+
+def test_audius_candidate_urls_include_mirrors_and_fallback():
+    from app import audius
+
+    up = audius.Upload(
+        url="https://api.audius.co/v1/tracks/abc/stream",
+        track_id="abc",
+        title="Song",
+        uploader="Artist",
+        seconds=200.0,
+        stream_url="https://bad.node/tracks/cidstream/xyz?sig=1",
+        mirrors=("https://good.node", "https://bad.node"),
+    )
+    urls = audius._candidate_urls(up)
+    assert urls == [
+        "https://bad.node/tracks/cidstream/xyz?sig=1",
+        "https://good.node/tracks/cidstream/xyz?sig=1",
+        "https://api.audius.co/v1/tracks/abc/stream?app_name=unstream",
+    ]

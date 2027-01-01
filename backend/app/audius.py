@@ -33,6 +33,7 @@ class Upload:
     uploader: str
     seconds: float
     stream_url: str
+    mirrors: tuple[str, ...] = ()
 
 
 _uploads: OrderedDict[str, Upload] = OrderedDict()
@@ -50,7 +51,9 @@ def _upload(item: dict) -> Upload | None:
     if not track_id:
         return None
     stream_info = item.get("stream") if isinstance(item.get("stream"), dict) else {}
-    stream_url = stream_info.get("url") or f"{_API}/v1/tracks/{track_id}/stream?app_name={_APP_NAME}"
+    fallback_url = f"{_API}/v1/tracks/{track_id}/stream?app_name={_APP_NAME}"
+    stream_url = stream_info.get("url") or fallback_url
+    mirrors = tuple(m.rstrip("/") for m in (stream_info.get("mirrors") or []) if isinstance(m, str) and m.startswith("https://"))
     canonical = f"{_API}/v1/tracks/{track_id}/stream"
     upload = Upload(
         url=canonical,
@@ -59,6 +62,7 @@ def _upload(item: dict) -> Upload | None:
         uploader=(item.get("user") or {}).get("name") or "",
         seconds=float(item.get("duration") or 0),
         stream_url=stream_url,
+        mirrors=mirrors,
     )
     with _uploads_lock:
         _uploads[canonical] = upload
@@ -109,9 +113,25 @@ def upload_at(url: str) -> Upload:
     return found
 
 
-def _probe_length(url: str) -> int:
-    """Learn total byte size via a 1-byte Range request so large 320 kbps MP3s
-    can be fetched in parallel 1 MB chunks. Returns 0 if unsupported."""
+def _candidate_urls(upload: Upload) -> list[str]:
+    """Primary validator stream URL, mirror validator URLs, and API redirect."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    urls = [upload.stream_url]
+    parsed = urlsplit(upload.stream_url)
+    for mirror in upload.mirrors:
+        mp = urlsplit(mirror)
+        if mp.netloc and mp.netloc != parsed.netloc:
+            urls.append(urlunsplit((mp.scheme or "https", mp.netloc, parsed.path, parsed.query, "")))
+    fallback = f"{_API}/v1/tracks/{upload.track_id}/stream?app_name={_APP_NAME}"
+    if fallback not in urls:
+        urls.append(fallback)
+    return urls
+
+
+def _probe_length(url: str) -> tuple[bool, int]:
+    """Check that `url` answers 200/206 and learn total byte size via a 1-byte
+    Range request so large 320 kbps MP3s can be fetched in parallel 1 MB chunks."""
     try:
         from urllib.parse import urlsplit
 
@@ -128,25 +148,35 @@ def _probe_length(url: str) -> int:
             )
             resp = conn.getresponse()
             resp.read()
+            if resp.status not in (200, 206):
+                return False, 0
             cr = resp.headers.get("Content-Range") or ""
             if "/" in cr:
                 total_str = cr.rsplit("/", 1)[-1].strip()
                 if total_str.isdigit() and int(total_str) > _CHUNK_BYTES:
-                    return int(total_str)
+                    return True, int(total_str)
+            clen = resp.headers.get("Content-Length") or ""
+            if clen.isdigit() and int(clen) > _CHUNK_BYTES:
+                return True, int(clen)
+            return True, 0
         finally:
             conn.close()
     except Exception:  # noqa: BLE001
-        pass
-    return 0
+        return False, 0
 
 
 def open_song(upload: Upload) -> media.Song:
-    """Fetch an Audius MP3 through `media.Song`, using parallel 1 MB byte-range
-    chunks when total size is known (or a single steady GET otherwise)."""
+    """Fetch an Audius MP3 through `media.Song`, picking the first healthy
+    validator mirror and fetching parallel 1 MB byte-range chunks."""
 
     def find() -> media.Playlist:
-        url = upload.stream_url
-        total = _probe_length(url)
+        chosen_url = upload.stream_url
+        total = 0
+        for candidate in _candidate_urls(upload):
+            ok, length = _probe_length(candidate)
+            if ok:
+                chosen_url, total = candidate, length
+                break
         if total > _CHUNK_BYTES:
             ranges = tuple(
                 f"bytes={start}-{min(start + _CHUNK_BYTES - 1, total - 1)}"
@@ -154,13 +184,13 @@ def open_song(upload: Upload) -> media.Song:
             )
             dur = upload.seconds / len(ranges) if upload.seconds > 0 else 10.0
             return media.Playlist(
-                parts=(url,) * len(ranges),
+                parts=(chosen_url,) * len(ranges),
                 seconds=(dur,) * len(ranges),
                 ext="mp3",
                 ranges=ranges,
             )
         return media.Playlist(
-            parts=(url,),
+            parts=(chosen_url,),
             seconds=(upload.seconds or 180.0,),
             ext="mp3",
         )
