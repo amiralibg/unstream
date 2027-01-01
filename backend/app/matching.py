@@ -112,6 +112,25 @@ def _share(wanted: list[str], have: set[str]) -> float:
     return sum(w in have for w in wanted) / len(wanted) if wanted else 1.0
 
 
+def _artist_in_glued(artist_words: list[str], glued: str) -> bool:
+    """Match concatenated uploader/title handles like 'ArianaGrandeVevo' without
+    letting short single-word names like 'Ebi' match inside 'Tayyebi'."""
+    joined = "".join(artist_words)
+    return (len(artist_words) > 1 or len(joined) >= 5) and joined in glued
+
+
+def _is_bilingual_echo(word: str, target_words: list[list[str]], target_bones: list[str]) -> bool:
+    """Whether `word` is simply the song's own title or artist written in the
+    other script (e.g. 'Mohsen' / 'خدا' in a bilingual Persian+Latin title)."""
+    wb = _bones([word])
+    if len(wb) < 2:
+        return False
+    for orig, bones in zip(target_words, target_bones):
+        if len(bones) >= 2 and _script_differs([word], orig) and (wb in bones or bones in wb):
+            return True
+    return False
+
+
 def score(track: Track, title: str, uploader: str, seconds: float) -> float | None:
     """How well an upload fits, higher is better. None: this is not the song."""
     wanted = words(_CATALOG_NOISE.sub("", track.title)) or words(track.title)
@@ -135,11 +154,16 @@ def score(track: Track, title: str, uploader: str, seconds: float) -> float | No
     # Any one of a song's artists is enough: uploads name the lead or the guest.
     everything = set(got) | set(by)
     glued = "".join(by) + "".join(got)
+    by_set = set(by)
+    by_glued = "".join(by)
     artists = [w for a in track.artists for part in re.split(r"[,&]| x ", a) if (w := words(part))]
-    who = max((1.0 if "".join(a) in glued else _share(a, everything) for a in artists), default=1.0)
+    who = max(
+        (1.0 if _artist_in_glued(a, glued) else _share(a, everything) for a in artists),
+        default=1.0,
+    )
     if who < 1 and any(_script_differs(a, got + by) or crossed for a in artists):
         who = max(who, max(0.95 * _sounds_like(a, got + by) for a in artists))
-    own_page = any("".join(a) in "".join(by) for a in artists)
+    own_page = any(_artist_in_glued(a, by_glued) or _share(a, by_set) == 1.0 for a in artists)
     if who < 0.6:
         return None
 
@@ -152,7 +176,16 @@ def score(track: Track, title: str, uploader: str, seconds: float) -> float | No
     total = 2 * name + who
     # Asked for the remix, offered the original: the reverse mistake.
     total -= 1.2 * len((set(words(track.title)) & _VARIANTS) - set(got))
-    strangers = {w for w in got if w not in known and w not in _HARMLESS and not w.isdigit()}
+    echo_targets = [wanted, *artists]
+    echo_bones = [_bones(part) for part in echo_targets]
+    strangers = {
+        w
+        for w in got
+        if w not in known
+        and w not in _HARMLESS
+        and not w.isdigit()
+        and not _is_bilingual_echo(w, echo_targets, echo_bones)
+    }
     if not crossed:
         total -= min(1.6, 0.4 * len(strangers))
     if own_page:
@@ -160,8 +193,15 @@ def score(track: Track, title: str, uploader: str, seconds: float) -> float | No
     elif artists and not crossed:
         # "Song (Artist)" on someone else's page is how covers are labelled by
         # people too polite to write "cover".
-        bare = "".join(words(_BRACKETS.sub(" ", title)))
-        if not any("".join(a) in bare for a in artists):
+        bare_words = words(_BRACKETS.sub(" ", title))
+        bare = "".join(bare_words)
+        bare_set = set(bare_words)
+        if not any(
+            _artist_in_glued(a, bare)
+            or _share(a, bare_set) == 1.0
+            or (_script_differs(a, bare_words) and _sounds_like(a, bare_words))
+            for a in artists
+        ):
             total -= 0.9
 
     want = track.duration_ms / 1000

@@ -65,10 +65,20 @@ def test_the_song_is_recognised(song, title, uploader, seconds):
         (track("Kourosh Yaghmaei", "Gole Yakh", 306), "संगीत सामना | हवा हवा", "x", 306),
         (track("Ebi", "Setareh", 254), "ابی - خلیج فارس", "x", 254),
         (track("Bing Crosby", "White Christmas", 183), "Snow report for Tuesday", "News", 183),
+        # A short artist name must not match as a substring of another person's surname.
+        (track("Ebi", "Pooste Shir", 191), "01 Pooste Shir", "Soroush Tayyebi", 184),
     ],
 )
 def test_everything_else_is_refused(song, title, uploader, seconds):
     assert matching.score(song, title, uploader, seconds) is None
+
+
+def test_bilingual_official_upload_beats_stranger_duet():
+    song = track("محسن چاوشی", "Be Khoda", 247)
+    official = matching.score(song, "Mohsen Chavoshi - Be khoda | محسن چاوشی - به خدا", "Mohsen Chavoshi", 247)
+    duet = matching.score(song, "Hayedeh & Mohsen Chavoshi - Bekhoda هایده و محسن چاوشی", "Iranian Music", 243)
+    assert official is not None
+    assert duet is None or official > duet
 
 
 def test_the_artists_own_page_beats_a_fan_upload():
