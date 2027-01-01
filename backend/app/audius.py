@@ -165,6 +165,17 @@ def _probe_length(url: str) -> tuple[bool, int]:
         return False, 0
 
 
+def stream_url_for(url: str) -> str:
+    """First healthy progressive MP3 URL for streaming without starting a full
+    background download."""
+    upload = upload_at(url)
+    for candidate in _candidate_urls(upload):
+        ok, _ = _probe_length(candidate)
+        if ok:
+            return candidate
+    return upload.stream_url
+
+
 def open_song(upload: Upload) -> media.Song:
     """Fetch an Audius MP3 through `media.Song`, picking the first healthy
     validator mirror and fetching parallel 1 MB byte-range chunks."""

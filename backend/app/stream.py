@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import downloader, matching, media, sources, ytdlp
+from . import audius, downloader, matching, media, sources, ytdlp
 from .models import Track
 from .ytdlp import base_opts
 
@@ -220,20 +220,17 @@ def _extract(page_url: str) -> Source:
 
 def _open_candidate(track: Track, item: sources.Candidate) -> Source:
     try:
-        if item.open:
-            song = item.open()
-            if song.playlist.ranges or len(song.playlist.parts) == 1:
-                # Progressive byte-range file (e.g. Audius MP3): relay directly
-                # from the chosen URL once part 0 is ready instead of waiting
-                # for the entire 12 MB file before playback begins.
-                if song.done and song._file and song._file.is_file():
-                    source = Source("", {}, song.playlist.ext, time.time() + _CACHED_TTL, path=song._file)
-                else:
-                    media_url = song.playlist.parts[0]
-                    source = Source(media_url, {"User-Agent": "Unstream/0.6"}, song.playlist.ext, time.time() + _CACHED_TTL)
+        if audius.is_audius_url(item.url):
+            cached = media.cached(item.url)
+            if cached and cached.done and cached._file and cached._file.is_file():
+                source = Source("", {}, cached.playlist.ext, time.time() + _CACHED_TTL, path=cached._file)
             else:
-                song.part(0)  # prove the host is really serving it before saying yes
-                source = Source("", {}, song.playlist.ext, time.time() + _CACHED_TTL, song=song)
+                media_url = audius.stream_url_for(item.url)
+                source = Source(media_url, {"User-Agent": "Unstream/0.6"}, "mp3", time.time() + _CACHED_TTL)
+        elif item.open:
+            song = item.open()
+            song.part(0)  # prove the host is really serving it before saying yes
+            source = Source("", {}, song.playlist.ext, time.time() + _CACHED_TTL, song=song)
         else:
             source = _extract(item.url)
     except Exception as exc:
