@@ -405,6 +405,55 @@ jobs:
           fi
           du -sh "$BIN"
 
+      # A backend that crashes on a saved setting is an app that never opens,
+      # and one that never opens cannot update itself. 0.4.0 to 0.6.0 shipped
+      # that way: every test ran from source with the default proxy. So start
+      # the packaged backend with each kind of proxy the app can save.
+      # It runs as a copy, because without the desktop shell's environment it
+      # writes its databases beside itself, and this folder is what we ship.
+      - name: Verify the packaged backend starts
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXT=""
+          [ "$RUNNER_OS" = "Windows" ] && EXT=".exe"
+          COPY="$RUNNER_TEMP/packaged-backend"
+          rm -rf "$COPY"
+          cp -R backend/dist/unstream-api "$COPY"
+          URL=http://127.0.0.1:18765
+          check() {
+            local saved="$1" expected="$2" up="" config=""
+            if curl -s --noproxy '*' -m 2 "$URL/health" > /dev/null; then
+              echo "::error::Something else is already answering on $URL"
+              exit 1
+            fi
+            UNSTREAM_DESKTOP=1 UNSTREAM_PROXY="$saved" \
+              "$COPY/unstream-api$EXT" --port 18765 > "$COPY.log" 2>&1 &
+            local pid=$!
+            for _ in $(seq 240); do
+              if curl -fs --noproxy '*' -m 2 "$URL/health" > /dev/null; then up=1; break; fi
+              kill -0 "$pid" 2> /dev/null || break
+              sleep 0.25
+            done
+            if [ -n "$up" ]; then
+              config=$(curl -fs --noproxy '*' -m 20 "$URL/api/desktop/config" || true)
+            fi
+            kill "$pid" 2> /dev/null || true
+            wait "$pid" 2> /dev/null || true
+            if [[ "$config" != *"\"proxy\":\"$expected\""* ]]; then
+              echo "::error::The packaged backend does not start properly with the saved proxy '$saved'"
+              echo "config: ${config:-none}"
+              cat "$COPY.log"
+              exit 1
+            fi
+            echo "saved proxy '$saved': started, using '$expected'"
+          }
+          check "system" "system"
+          check "off" "off"
+          check "http://127.0.0.1:10809" "http://127.0.0.1:10809"
+          check "not a proxy" "system"
+          rm -rf "$COPY" "$COPY.log"
+
       - name: Set version
         shell: bash
         env:
