@@ -34,6 +34,21 @@ class _Origin(BaseHTTPRequestHandler):
         pass
 
 
+class _KeepAliveOrigin(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = b"echo:" + self.rfile.read(length)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
 class _HttpProxy(BaseHTTPRequestHandler):
     """Forwards absolute-URI GETs; answers CONNECT without dialling out."""
 
@@ -346,3 +361,32 @@ def test_a_timeout_mid_body_is_unreachable_not_a_500(monkeypatch):
     res = client.post("/api/resolve", json={"url": "https://www.deezer.com/album/1"})
     assert res.status_code == 400
     assert res.json()["detail"].startswith("Could not reach")
+
+
+def test_pooled_post_reuses_keepalive_connection():
+    from http.server import ThreadingHTTPServer
+
+    server = _serve(ThreadingHTTPServer(("127.0.0.1", 0), _KeepAliveOrigin))
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    try:
+        net._clear_pool()
+        resp1 = net.fetch_steady(
+            url,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+            body=b'{"q":"one"}',
+        )
+        assert resp1 == b'echo:{"q":"one"}'
+        with net._pool_lock:
+            pooled_after_first = sum(len(q) for q in net._pool.values())
+        assert pooled_after_first == 1
+        resp2 = net.fetch_bytes(
+            url,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+            body=b'{"q":"two"}',
+        )
+        assert resp2 == b'echo:{"q":"two"}'
+    finally:
+        net._clear_pool()
+        server.shutdown()

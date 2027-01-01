@@ -298,7 +298,7 @@ urllib.request.install_opener(urllib.request.build_opener(_Router()))
 # --------------------------------------------------------------------------
 # Pooled HTTP/1.1 keep-alive + gzip client
 
-_POOL_MAX_PER_HOST = 8
+_POOL_MAX_PER_HOST = 16
 _POOL_IDLE_TTL = 45.0
 _pool_lock = threading.Lock()
 # (scheme, host, port, proxy) -> deque[(conn, last_used_monotonic, gen)]
@@ -431,13 +431,17 @@ def fetch_bytes(
     max_redirects: int = 5,
     *,
     fresh: bool = False,
+    method: str = "GET",
+    body: bytes | None = None,
 ) -> bytes:
-    """Pooled HTTP/1.1 GET with keep-alive, gzip decompression, redirects and
+    """Pooled HTTP/1.1 request with keep-alive, gzip decompression, redirects and
     live proxy routing. Raises HTTPError / URLError like urllib.request.urlopen.
 
     `fresh` skips the idle pool: a retry after a stall must not be handed
     another socket that went quiet for the same reason."""
     current_url = url
+    req_method = method.upper()
+    req_body = body
     for _ in range(max_redirects + 1):
         parts = urlsplit(current_url)
         scheme = parts.scheme.lower()
@@ -454,6 +458,8 @@ def fetch_bytes(
         }
         if headers:
             req_headers.update(headers)
+        if req_body is not None and not any(k.lower() == "content-length" for k in req_headers):
+            req_headers["Content-Length"] = str(len(req_body))
 
         # Retry once transparently if a reused keep-alive socket went stale.
         for attempt in (0, 1):
@@ -473,9 +479,9 @@ def fetch_bytes(
                 extra_proxy_hdrs = getattr(conn, "_unstream_proxy_headers", None)
                 if is_fwd and extra_proxy_hdrs:
                     send_headers = {**req_headers, **extra_proxy_hdrs}
-                conn.request("GET", target, headers=send_headers)
+                conn.request(req_method, target, body=req_body, headers=send_headers)
                 resp = conn.getresponse()
-                body = resp.read()
+                resp_body = resp.read()
                 status = resp.status
                 reason = resp.reason
                 resp_headers = resp.headers
@@ -513,10 +519,13 @@ def fetch_bytes(
                 loc = resp_headers.get("Location")
                 if loc:
                     current_url = urljoin(current_url, loc)
+                    if status in (301, 302, 303) and req_method != "GET":
+                        req_method = "GET"
+                        req_body = None
                     break
             if status >= 400:
                 raise HTTPError(current_url, status, reason, resp_headers, None)
-            return _decompress(body, resp_headers.get("Content-Encoding", ""))
+            return _decompress(resp_body, resp_headers.get("Content-Encoding", ""))
         else:
             raise URLError("Connection failed")
     raise URLError("Too many redirects")
@@ -540,6 +549,8 @@ def fetch_steady(
     timeout: float = 12.0,
     hedge_after: float = 2.5,
     attempts: int = 4,
+    method: str = "GET",
+    body: bytes | None = None,
 ) -> bytes:
     """`fetch_bytes` for a network that drops and stalls.
 
@@ -550,7 +561,8 @@ def fetch_steady(
     whichever finishes first wins. An attempt that fails outright is replaced
     at once, after a short pause that lets a DNS or VPN blip pass.
 
-    Only for GETs that are safe to repeat, which is every one made here.
+    Only for idempotent requests that are safe to repeat, which is every
+    read-only GET or JSON query POST made here.
     """
     started = 0
     running: set[Future] = set()
@@ -561,7 +573,7 @@ def fetch_steady(
     def attempt(delay: float, fresh: bool) -> bytes:
         if delay:
             time.sleep(delay)
-        return fetch_bytes(url, headers, timeout, fresh=fresh)
+        return fetch_bytes(url, headers, timeout, fresh=fresh, method=method, body=body)
 
     while True:
         if started < attempts and time.monotonic() < deadline:
