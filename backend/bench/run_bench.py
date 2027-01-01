@@ -485,8 +485,8 @@ def measure_one(s):
     t0 = time.perf_counter()
     try:
         relay = stream.open_relay(t, None, hls=True)
-        body = b"".join(relay.body)
         if relay.headers.get("Content-Type") == "application/vnd.apple.mpegurl":
+            body = b"".join(relay.body)
             # Player fetches init segment (if any) + first audio segment before playing
             text = body.decode("utf-8", "replace")
             part_urls = re.findall(r"/api/stream/part/([0-9a-f]+)/(\\d+)\\.", text)
@@ -499,7 +499,7 @@ def measure_one(s):
             dt = time.perf_counter() - t0
             return {{"id": s["id"], "ok": True, "mode": "hls", "ttfa_s": round(dt, 4), "bytes": fetched_bytes}}
         else:
-            # Progressive relay: read first chunk
+            # Progressive relay: read first 64KB playable chunk
             chunk = b""
             for part in relay.body:
                 chunk += part

@@ -177,6 +177,21 @@ def _fetch_whole(page_url: str) -> Source:
 
 
 def _extract(page_url: str) -> Source:
+    if (
+        ytdlp.is_youtube_url(page_url)
+        and not ytdlp.has_cookies()
+        and not ytdlp.POT_PROVIDER_URL
+        and not ytdlp.player_clients()
+    ):
+        direct = ytdlp.youtube_direct_audio(page_url)
+        if direct and direct.get("url"):
+            media_url = direct["url"]
+            return Source(
+                url=media_url,
+                headers=dict(direct.get("headers") or {}),
+                ext=(direct.get("ext") or "m4a").lower(),
+                expires=_expiry(media_url),
+            )
     opts = base_opts(
         format=FORMAT,
         noplaylist=True,

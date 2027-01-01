@@ -21,7 +21,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import net
+from . import net, store
 from .models import Collection, ProviderError, SearchResult, Track
 
 
@@ -395,31 +395,194 @@ def youtube_blocked() -> bool:
 # through to addresses it refuses everything else, and the answer has to stand
 # for the songs people actually ask for.
 _PROBE_VIDEO = "CCHdMIEGaaM"
-_PROBE_CLIENT = {
-    "clientName": "ANDROID_VR",
-    "clientVersion": "1.65.10",
-    "androidSdkVersion": 32,
-    "deviceMake": "Oculus",
-    "deviceModel": "Quest 3",
-    "osName": "Android",
-    "osVersion": "12L",
+_VISIONOS_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+)
+_VISIONOS_CLIENT = {
+    "clientName": "VISIONOS",
+    "clientVersion": "1.02",
+    "deviceMake": "Apple",
+    "deviceModel": "RealityDevice17,1",
+    "osName": "visionOS",
+    "osVersion": "26.5.23O471",
     "hl": "en",
 }
+_WEB_SEARCH_CLIENT = {
+    "clientName": "WEB",
+    "clientVersion": "2.20260708.00.00",
+    "hl": "en",
+}
+_INNERTUBE_PLAYER = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+_INNERTUBE_SEARCH = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
+_INNERTUBE_VISITOR = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
+
 _PROBE_SECONDS = 30 * 60
+_VISITOR_SECONDS = 30 * 60
 _probe_lock = threading.Lock()
 _probed: tuple[float, int] | None = None
+_visitor_lock = threading.Lock()
+_visitor_cached: tuple[str, float, int] | None = None
+
+
+def _visionos_context() -> tuple[dict, str]:
+    """Current VISIONOS Innertube client dict and User-Agent.
+
+    Reads from yt_dlp if it is already imported so engine.py self-updates
+    stay in sync automatically, without forcing a 1.5s yt_dlp import on cold
+    paths."""
+    import sys
+
+    base_mod = sys.modules.get("yt_dlp.extractor.youtube._base")
+    if base_mod is not None:
+        clients = getattr(base_mod, "INNERTUBE_CLIENTS", None) or {}
+        entry = (clients.get("visionos") or {}).get("INNERTUBE_CONTEXT", {}).get("client")
+        if isinstance(entry, dict) and entry.get("clientName"):
+            client = dict(entry)
+            ua = client.pop("userAgent", _VISIONOS_UA)
+            return client, ua
+    return dict(_VISIONOS_CLIENT), _VISIONOS_UA
+
+
+def _visitor_data(*, force: bool = False) -> str:
+    """Anonymous YouTube visitorData, cached in memory and on disk per proxy.
+
+    Without visitorData YouTube answers LOGIN_REQUIRED to bare Innertube
+    player calls even on addresses where yt-dlp downloads cleanly. Persisting
+    it avoids minting a fresh visitor id on every process start."""
+    global _visitor_cached
+    now, gen = time.monotonic(), net.proxy_generation()
+    cached = _visitor_cached
+    if not force and cached and now - cached[1] < _VISITOR_SECONDS and cached[2] == gen:
+        return cached[0]
+    with _visitor_lock:
+        now, gen = time.monotonic(), net.proxy_generation()
+        cached = _visitor_cached
+        if not force and cached and now - cached[1] < _VISITOR_SECONDS and cached[2] == gen:
+            return cached[0]
+        disk_key = f"visitor|{net.setting()}"
+        if not force and cached is None:
+            saved = store.get("youtube", disk_key, _VISITOR_SECONDS)
+            if isinstance(saved, str) and saved:
+                _visitor_cached = (saved, now, gen)
+                return saved
+        client, ua = _visionos_context()
+        raw = net.fetch_steady(
+            _INNERTUBE_VISITOR,
+            headers={"Content-Type": "application/json", "User-Agent": ua},
+            timeout=8.0,
+            hedge_after=2.5,
+            attempts=2,
+            method="POST",
+            body=json.dumps({"context": {"client": client}}).encode(),
+        )
+        data = json.loads(raw)
+        vid = (data.get("responseContext") or {}).get("visitorData") or ""
+        if vid:
+            _visitor_cached = (vid, time.monotonic(), gen)
+            store.put("youtube", disk_key, vid)
+        return vid
+
+
+def _innertube_player(video_id: str) -> tuple[dict, str]:
+    """Call YouTube's public VISIONOS player endpoint over the pooled client."""
+    client, ua = _visionos_context()
+    vid = _visitor_data()
+    if vid:
+        client["visitorData"] = vid
+    headers = {"Content-Type": "application/json", "User-Agent": ua}
+    if vid:
+        headers["X-Goog-Visitor-Id"] = vid
+    raw = net.fetch_steady(
+        _INNERTUBE_PLAYER,
+        headers=headers,
+        timeout=10.0,
+        hedge_after=2.5,
+        attempts=3,
+        method="POST",
+        body=json.dumps({"context": {"client": client}, "videoId": video_id}).encode(),
+    )
+    return json.loads(raw), ua
 
 
 def _playability() -> str:
     """What YouTube says about playing one song from here: "OK", or why not."""
-    request = urllib.request.Request(
-        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-        data=json.dumps({"context": {"client": _PROBE_CLIENT}, "videoId": _PROBE_VIDEO}).encode(),
-        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
-    )
-    with urllib.request.urlopen(request, timeout=8) as answer:
-        status = json.loads(answer.read()).get("playabilityStatus") or {}
+    data, _ = _innertube_player(_PROBE_VIDEO)
+    status = data.get("playabilityStatus") or {}
     return f"{status.get('status', '')} {status.get('reason', '')}".strip()
+
+
+_VIDEO_ID_RE = re.compile(
+    r"(?:(?:youtube\.com/(?:watch\?.*?\bv=|shorts/|embed/)|youtu\.be/)([\w-]{11})|^([\w-]{11})$)"
+)
+
+
+def video_id_of(url_or_id: str) -> str | None:
+    match = _VIDEO_ID_RE.search(url_or_id or "")
+    if not match:
+        return None
+    return match.group(1) or match.group(2)
+
+
+def youtube_direct_audio(url_or_id: str) -> dict | None:
+    """Resolve a direct progressive audio stream via VISIONOS Innertube.
+
+    Returns {url, headers, ext, content_length, duration_s} or None to fall
+    back to yt-dlp. Raises PermissionError when YouTube refuses the address
+    and no cookies/POT provider are configured."""
+    video_id = video_id_of(url_or_id)
+    if not video_id:
+        return None
+    try:
+        data, ua = _innertube_player(video_id)
+    except (OSError, ValueError):
+        return None
+    ps = data.get("playabilityStatus") or {}
+    status = ps.get("status") or ""
+    reason = ps.get("reason") or ""
+    if status != "OK":
+        verdict = f"{status} {reason}".strip()
+        if is_refusal(verdict) and not (POT_PROVIDER_URL or has_cookies()):
+            note_refusal()
+            raise PermissionError(bot_check_message())
+        return None
+    adaptive = (data.get("streamingData") or {}).get("adaptiveFormats") or []
+    m4a: list[dict] = []
+    webm: list[dict] = []
+    for fmt in adaptive:
+        url = fmt.get("url")
+        if not url:
+            continue
+        mime = (fmt.get("mimeType") or "").lower()
+        if mime.startswith("audio/mp4"):
+            m4a.append(fmt)
+        elif mime.startswith("audio/webm"):
+            webm.append(fmt)
+    chosen = None
+    ext = "m4a"
+    if m4a:
+        chosen = max(m4a, key=lambda f: int(f.get("bitrate") or 0))
+        ext = "m4a"
+    elif webm:
+        chosen = max(webm, key=lambda f: int(f.get("bitrate") or 0))
+        ext = "webm"
+    if not chosen:
+        return None
+    try:
+        clen = int(chosen.get("contentLength") or 0)
+    except (TypeError, ValueError):
+        clen = 0
+    try:
+        dur_s = float(chosen.get("approxDurationMs") or 0) / 1000.0
+    except (TypeError, ValueError):
+        dur_s = 0.0
+    return {
+        "url": chosen["url"],
+        "headers": {"User-Agent": ua},
+        "ext": ext,
+        "content_length": clen,
+        "duration_s": dur_s,
+    }
 
 
 def has_cookies() -> bool:
@@ -755,25 +918,92 @@ def resolve(url: str) -> Collection:
     )
 
 
+def _parse_clock_seconds(text: str) -> float:
+    parts = [p for p in (text or "").strip().split(":") if p.isdigit()]
+    if len(parts) == 2:
+        return float(int(parts[0]) * 60 + int(parts[1]))
+    if len(parts) == 3:
+        return float(int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2]))
+    return 0.0
+
+
+def _innertube_search(query: str, limit: int) -> list[dict]:
+    """Direct pooled POST to YouTube's public search endpoint.
+
+    Skips spawning a cold YoutubeDL instance and fetching www.youtube.com's
+    web client config on every query, cutting YouTube search from ~2.5s to
+    ~0.5-0.8s."""
+    raw = net.fetch_steady(
+        _INNERTUBE_SEARCH,
+        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+        timeout=10.0,
+        hedge_after=2.5,
+        attempts=3,
+        method="POST",
+        body=json.dumps({"context": {"client": _WEB_SEARCH_CLIENT}, "query": query}).encode(),
+    )
+    data = json.loads(raw)
+    entries: list[dict] = []
+
+    def walk(node) -> None:
+        if len(entries) >= limit:
+            return
+        if isinstance(node, dict):
+            vr = node.get("videoRenderer")
+            if isinstance(vr, dict):
+                vid = vr.get("videoId")
+                title = "".join(r.get("text", "") for r in (vr.get("title") or {}).get("runs") or [])
+                owner = "".join(
+                    r.get("text", "")
+                    for r in (
+                        (vr.get("ownerText") or {}).get("runs")
+                        or (vr.get("longBylineText") or {}).get("runs")
+                        or []
+                    )
+                )
+                dur = _parse_clock_seconds((vr.get("lengthText") or {}).get("simpleText", ""))
+                thumbs = (vr.get("thumbnail") or {}).get("thumbnails") or []
+                if vid and title and dur > 0:
+                    url = f"https://www.youtube.com/watch?v={vid}"
+                    entries.append(
+                        {
+                            "id": vid,
+                            "title": title,
+                            "uploader": owner,
+                            "channel": owner,
+                            "duration": dur,
+                            "url": url,
+                            "webpage_url": url,
+                            "thumbnails": thumbs,
+                        }
+                    )
+                return
+            for val in node.values():
+                walk(val)
+        elif isinstance(node, list):
+            for val in node:
+                walk(val)
+
+    walk(data)
+    return entries
+
+
 def search_entries(query: str, limit: int = 8) -> list[dict]:
     """Raw YouTube hits for a song: title, channel, duration, url."""
+    if YoutubeDL is None:
+        try:
+            hits = _innertube_search(query, limit)
+            if hits:
+                return hits
+        except (OSError, ValueError):
+            pass
     info = _extract(f"ytsearch{limit}:{query}", include_cookies=False)
     return [e for e in (info.get("entries") or []) if e]
 
 
-def _search(
-    prefix: str, source: str, query: str, limit: int, offset: int = 0
-) -> list[SearchResult]:
-    # `ytsearchN:` / `scsearchN:` only take a count, never a start position —
-    # paging means asking for everything through the end of the page and
-    # dropping the head. Flat extraction keeps that cheap.
-    try:
-        # Flat searches don't need browser cookie DB decryption.
-        info = _extract(f"{prefix}{offset + limit}:{query}", include_cookies=False)
-    except ProviderError:
-        return []  # search is aggregated; one silent source is fine
+def _results_from_entries(entries: list[dict], source: str) -> list[SearchResult]:
     results = []
-    for entry in (info.get("entries") or [])[offset:]:
+    for entry in entries:
         if not entry:
             continue
         # Skip obvious non-songs (mixes, full concerts) and unplayable rows.
@@ -796,6 +1026,20 @@ def _search(
     return results
 
 
+def _search(
+    prefix: str, source: str, query: str, limit: int, offset: int = 0
+) -> list[SearchResult]:
+    # `ytsearchN:` / `scsearchN:` only take a count, never a start position —
+    # paging means asking for everything through the end of the page and
+    # dropping the head. Flat extraction keeps that cheap.
+    try:
+        # Flat searches don't need browser cookie DB decryption.
+        info = _extract(f"{prefix}{offset + limit}:{query}", include_cookies=False)
+    except ProviderError:
+        return []  # search is aggregated; one silent source is fine
+    return _results_from_entries((info.get("entries") or [])[offset:], source)
+
+
 # Per-page quota. Every page re-extracts from the top (see _search), so the
 # cost grows linearly with depth — past this point yt-dlp would eat the whole
 # search budget and starve the catalog APIs, so it bows out and they page on.
@@ -807,6 +1051,13 @@ def search_youtube(query: str, page: int = 0) -> list[SearchResult]:
     offset = page * PAGE_QUOTA
     if offset >= MAX_DEPTH:
         return []
+    if YoutubeDL is None:
+        try:
+            entries = _innertube_search(query, offset + PAGE_QUOTA)
+            if entries:
+                return _results_from_entries(entries[offset:], "youtube")
+        except (OSError, ValueError):
+            pass
     return _search("ytsearch", "youtube", query, PAGE_QUOTA, offset)
 
 
