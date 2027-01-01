@@ -9,6 +9,7 @@ A search made before is answered from disk at once. If that answer is getting
 old the sources are asked anyway, and the fresh list follows it.
 """
 
+import collections
 import threading
 import time
 from collections.abc import Iterator
@@ -30,6 +31,10 @@ _KEEP_SECONDS = 14 * 86400
 _SPACE = "search-6"
 
 _pool = ThreadPoolExecutor(max_workers=24, thread_name_prefix="search")
+_page_lock = threading.Lock()
+_page_cache_path = None
+_page_cache: collections.OrderedDict[str, tuple[float, "Page"]] = collections.OrderedDict()
+_PAGE_CACHE_MAX = 128
 
 
 @dataclass
@@ -144,11 +149,34 @@ def _key(query: str, page: int) -> str:
 
 
 def _stored(key: str, max_age: float) -> Page | None:
+    global _page_cache_path
+    now = time.time()
+    with _page_lock:
+        if _page_cache_path != store.PATH:
+            _page_cache.clear()
+            _page_cache_path = store.PATH
+        hit = _page_cache.get(key)
+        if hit is not None:
+            if now - hit[0] <= max_age:
+                _page_cache.move_to_end(key)
+                p = hit[1]
+                return Page(list(p.results), p.has_more)
+            return None
     raw = store.get(_SPACE, key, max_age)
     try:
-        return Page([SearchResult(**r) for r in raw["results"]], raw["has_more"]) if raw else None
+        page = Page([SearchResult(**r) for r in raw["results"]], raw["has_more"]) if raw else None
     except (TypeError, KeyError):
         return None  # written by another version
+    if page is not None:
+        with _page_lock:
+            if _page_cache_path != store.PATH:
+                _page_cache.clear()
+                _page_cache_path = store.PATH
+            _page_cache[key] = (now, page)
+            _page_cache.move_to_end(key)
+            while len(_page_cache) > _PAGE_CACHE_MAX:
+                _page_cache.popitem(last=False)
+    return page
 
 
 def stream(query: str, page: int = 0) -> Iterator[Page]:
@@ -216,6 +244,15 @@ def stream(query: str, page: int = 0) -> Iterator[Page]:
         store.put(
             _SPACE, key, {"results": [asdict(r) for r in results], "has_more": final.has_more}
         )
+        with _page_lock:
+            global _page_cache_path
+            if _page_cache_path != store.PATH:
+                _page_cache.clear()
+                _page_cache_path = store.PATH
+            _page_cache[key] = (time.time(), Page(list(results), final.has_more))
+            _page_cache.move_to_end(key)
+            while len(_page_cache) > _PAGE_CACHE_MAX:
+                _page_cache.popitem(last=False)
     yield final
 
 
