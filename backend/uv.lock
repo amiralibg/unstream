@@ -581,7 +581,7 @@ wheels = [
 
 [[package]]
 name = "unstream-api"
-version = "0.6.0"
+version = "0.6.1"
 source = { virtual = "." }
 dependencies = [
     { name = "bgutil-ytdlp-pot-provider" },
